@@ -367,6 +367,9 @@ function mergeSettings(settings, d) {
   s.permissions.allow = [...allow];
   s.extraKnownMarketplaces = Object.assign({}, s.extraKnownMarketplaces, PINS.marketplaces);
   s.enabledPlugins = Object.assign({}, s.enabledPlugins, wantedPlugins(d));
+  // A language-server plugin enabled by an earlier run is taken out once its program is gone from the
+  // machine: left in, every session would start with a plugin pointing at nothing.
+  for (const server of languageServers(d)) if (!server.found) delete s.enabledPlugins[server.plugin];
   if (WIRING === 'shared' && wantsAngularMcp(d)) s.enabledMcpjsonServers = [...new Set([...(s.enabledMcpjsonServers || []), MCP.name])];
   return s;
 }

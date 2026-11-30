@@ -27,6 +27,8 @@ hook), and `check.js` built both zones about 64 times at two to three minutes ea
   `check.js --zone`, and are told not to repeat it by hand.
 - **Routing.** The plan cuts the work into slices under the size limit, high-risk changes in a slice of their
   own, each with its API contract; zone agents of one slice are launched together.
+- Fix: setup takes a language-server plugin out of the settings once its program is no longer on the machine.
+  It was only ever added, so the plugin stayed enabled pointing at nothing.
 - The result file gains `zones` (the `--zone` scope, or null). Schema stays 2.
 
 Not verified by a machine: the size of a slice is still advisory in an existing project (`changeSize: warn`).
