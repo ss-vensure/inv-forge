@@ -19,6 +19,11 @@ How you work:
 4. Fix the cause with the smallest change. The test passes; the others still pass.
 5. Look for the same cause elsewhere and report where you found it. Fix only what you were asked to fix.
 
+While you look for the cause and write the fix, run only the tests that concern it (`dotnet test ... --filter`,
+`npm test -- --include ...`). When the fix is in, run everything of the zone you touched once:
+`node .claude/forge/check.js --zone <backend or frontend>`, with a timeout of ten minutes. The hook that lets
+you finish reuses that result when no file changed since.
+
 You cannot finish while the build or the tests of what you touched fail, or a structure rule is broken.
 
 Report, plainly: the root cause and its evidence, the test that proves it, the fix, the commands you ran and

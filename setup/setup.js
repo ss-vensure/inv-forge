@@ -159,6 +159,7 @@ function detect() {
 // ---- default configuration -------------------------------------------------
 
 const PLANS_DIR = 'docs/forge/plans';
+const KNIP = 'npx knip --no-config-hints';
 
 // Which skills must be loaded before which files change. Ours carry the house rules; the official ones
 // (Superpowers, the .NET plugins, Angular) carry the method and the framework. Names are the skill names
@@ -230,7 +231,8 @@ function defaultConfig(d, preset) {
     },
     plan: { requiredFromLines: 150, maxAgeDays: 14 },
     review: { requiredFromRisk: 'medium' },
-    deadCode: { commands: d.hasKnip ? ['npx knip --no-config-hints'] : [] },
+    // knip reads the JavaScript side only: tied to the frontend, it is left out of a backend-only check.
+    deadCode: { commands: d.hasKnip ? [d.hasFrontend ? { command: KNIP, zone: 'frontend' } : KNIP] : [] },
     audit: {
       commands: [
         ...(d.hasFrontend ? ['npm audit --omit=dev --audit-level=high'] : []),
@@ -428,7 +430,7 @@ function claudeBlock() {
     'ask the maintainer, never something to work around.',
     '',
     '- After a starter `/upgrade`, run `/forge-setup` again: the upgrade can drop the hook wiring.',
-    '- `node .claude/forge/check.js` runs the same checks as CI.',
+    '- `node .claude/forge/check.js` runs every check on the uncommitted work (`--zone backend` for one zone).',
     '- `.claude/forge/config.json` holds each control\'s mode (off / warn / block). Only the maintainer changes it.',
     BLOCK_END,
   ].join('\n');
@@ -664,6 +666,10 @@ for (const [name, zone] of Object.entries(config.zones)) {
 // The same for optional tools: an empty list picks up a tool that was installed since.
 for (const key of ['deadCode', 'audit']) {
   if (!config[key].commands.length) config[key].commands = defaults[key].commands;
+}
+// A project installed before commands could be tied to a zone: the knip we wrote gains its zone.
+if (config.zones.frontend) {
+  config.deadCode.commands = config.deadCode.commands.map((c) => (c === KNIP ? { command: KNIP, zone: 'frontend' } : c));
 }
 // Skill rules: a project keeps its own, and gains any default rule for a skill it does not mention yet
 // (EF Core guidance once the project uses EF Core; everything, for a project installed before 0.4).

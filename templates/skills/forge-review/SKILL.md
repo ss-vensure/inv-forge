@@ -17,7 +17,9 @@ re-reading the diff from scratch for each. State in your report that the review 
 - The diff: `git diff HEAD` for uncommitted work, or `git diff <base>...HEAD` for a branch. Include new files.
 - The approved plan under the project's plans folder, if there is one. It says what the change is for.
 - The rules: `.claude/skills/forge-backend/SKILL.md` and `.claude/skills/forge-frontend/SKILL.md`.
-- Run `node .claude/forge/check.js --packet` and read the packet. Its risk table tells you where to aim.
+- Run `node .claude/forge/check.js --packet` and read the packet. Its risk table tells you where to aim. It
+  does not rebuild a zone whose exact files already passed (the agents ran it); it says so when it reuses a
+  result. Do not run the build or the tests by hand on top of it.
 
 Give reviewers the diff, the plan and the rules. Do **not** give them your explanation of why the change is
 correct, and do not tell them what you expect them to find.
@@ -58,7 +60,8 @@ finding yourself by reading the code instead of launching a refuter.
 
 - Fix every confirmed finding, test first where it is behaviour. Do not fix by silencing.
 - If a confirmed finding needs a decision (a trade-off, a change of plan), stop and put it to the user.
-- Run `node .claude/forge/check.js --packet` again after the fixes.
+- Run `node .claude/forge/check.js --packet` again after the fixes. Only the zones the fixes changed are
+  built again.
 
 Report to the user, briefly:
 

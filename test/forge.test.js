@@ -304,6 +304,138 @@ test('stop: only the touched zone is verified, and a tree that already passed is
   fs.rmSync(marker);
 });
 
+// ---- verifying once, and only by whoever owns the work ----------------------
+
+const counter = () => {
+  const marker = path.join(os.tmpdir(), `forge-marker-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  return {
+    command: `node -e "require('fs').appendFileSync(process.argv[1],'x')" "${marker.replace(/\\/g, '/')}"`,
+    runs: () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').length : 0),
+  };
+};
+const check = (root, ...args) => {
+  const r = cp.spawnSync('node', [path.join(root, '.claude', 'forge', 'check.js'), ...args], { encoding: 'utf8' });
+  return { code: r.status, out: r.stdout + r.stderr };
+};
+const edited = (root, rel, who) => hook(root, 'post-edit.js',
+  Object.assign({ tool_name: 'Edit', tool_input: { file_path: path.join(root, rel) } }, who));
+
+test('check.js builds only the zones the uncommitted work touches; --all and --zone say otherwise', () => {
+  const root = makeProject();
+  const frontend = counter();
+  install(root, '--set', `zones.backend.verify=${JSON.stringify([FAIL])}`, '--set', `zones.frontend.verify=${JSON.stringify([frontend.command])}`);
+  write(root, 'src/app/people/people.component.ts', 'export class PeopleComponent { n = 1; }\n');
+  const touched = check(root);
+  assert.strictEqual(touched.code, 0, touched.out);
+  assert.strictEqual(frontend.runs(), 1);
+  assert.strictEqual(check(root, '--all').code, 1, 'every zone on request: the failing backend is built');
+  const zone = check(root, '--zone', 'backend');
+  assert.strictEqual(zone.code, 1);
+  assert.match(zone.out, /boom: 3 tests failed/);
+  assert.match(zone.out, /\[scope\] only backend/);
+  assert.strictEqual(frontend.runs(), 1, 'a run limited to the backend does not build the frontend');
+  const wrong = check(root, '--zone', 'mobile');
+  assert.strictEqual(wrong.code, 1);
+  assert.match(wrong.out, /"mobile" is not a zone of this project/);
+});
+
+test('check.js --zone judges only that zone\'s files, so two agents can build side by side', () => {
+  const root = makeProject();
+  install(root);
+  write(root, 'src/app/core/rules.ts', '// eslint-disable-next-line\nexport const rule = 3;\n');
+  write(root, 'api/tests/Demo.Domain.Tests/PriceTests.cs', 'public class PriceTests { [Fact] public void A_price_is_kept() {} }\n');
+  write(root, 'api/src/Demo.Domain/Price.cs', 'public record Price(decimal Value, string Currency);\n');
+  assert.match(check(root).out, /\[FAIL\] suppressions/, 'the whole tree has the frontend problem');
+  const backend = check(root, '--zone', 'backend');
+  assert.strictEqual(backend.code, 0, backend.out);
+  assert.doesNotMatch(backend.out, /eslint-disable/);
+});
+
+test('a zone that passed is not built again: check.js, the stop hook and other sessions share the result', () => {
+  const root = makeProject();
+  const frontend = counter();
+  install(root, '--set', `zones.frontend.verify=${JSON.stringify([frontend.command])}`);
+  write(root, 'src/app/people/people.component.ts', 'export class PeopleComponent { n = 1; }\n');
+  assert.strictEqual(check(root).code, 0);
+  assert.strictEqual(frontend.runs(), 1);
+  assert.strictEqual(hook(root, 'stop-verify.js', {}).code, 0);
+  assert.strictEqual(hook(root, 'stop-verify.js', { session_id: 'other' }).code, 2, 'the other session still owes its finishing skill');
+  assert.strictEqual(frontend.runs(), 1, 'neither stop built what check.js had just built');
+  const again = check(root);
+  assert.match(again.out, /\[verify\] frontend: unchanged since its build and tests passed/);
+  assert.strictEqual(frontend.runs(), 1);
+  check(root, '--fresh');
+  assert.strictEqual(frontend.runs(), 2, '--fresh builds anyway');
+  write(root, 'src/app/people/people.component.ts', 'export class PeopleComponent { n = 22; }\n');
+  hook(root, 'stop-verify.js', {});
+  assert.strictEqual(frontend.runs(), 3, 'a changed file is a different tree');
+  write(root, 'package.json', JSON.stringify({ name: 'demo', scripts: { build: 'ng build', test: 'ng test' }, dependencies: { '@angular/core': '22.1.7' } }));
+  hook(root, 'stop-verify.js', {});
+  assert.strictEqual(frontend.runs(), 4, 'so is a changed file that belongs to no zone');
+});
+
+test('stop: a session is not held to a zone another session is working in', () => {
+  const root = makeProject();
+  install(root, '--set', `zones.frontend.verify=${JSON.stringify([FAIL])}`);
+  write(root, 'src/app/people/people.component.ts', 'export class PeopleComponent { n = 1; }\n');
+  const builder = { session_id: 'builder' };
+  edited(root, 'src/app/people/people.component.ts', builder);
+  const coordinator = hook(root, 'stop-verify.js', {});
+  assert.strictEqual(coordinator.code, 0, coordinator.err);
+  assert.strictEqual(coordinator.out, '');
+  const owner = hook(root, 'stop-verify.js', builder);
+  assert.strictEqual(owner.code, 2, 'the session that wrote it is held');
+  assert.match(owner.err, /boom: 3 tests failed/);
+  // Once the coordinator writes there too, it answers for the zone as well.
+  edited(root, 'src/app/people/people.component.ts');
+  edited(root, 'src/app/people/people.component.ts', builder);
+  assert.strictEqual(hook(root, 'stop-verify.js', {}).code, 2);
+});
+
+test('stop: a zone an agent is still building is left to the agent, then checked', () => {
+  const root = makeProject();
+  install(root, '--set', `zones.frontend.verify=${JSON.stringify([FAIL])}`);
+  write(root, 'src/app/people/people.component.ts', 'export class PeopleComponent { n = 1; }\n');
+  const agent = { agent_id: 'a1', agent_type: 'forge-frontend-dev' };
+  edited(root, 'src/app/people/people.component.ts', agent);
+  const during = hook(root, 'stop-verify.js', {});
+  assert.strictEqual(during.code, 0, during.err);
+  assert.match(JSON.parse(during.out).systemMessage, /not checked at this stop - frontend \(the forge-frontend-dev agent is still working there\)/);
+  const stopAgent = () => hook(root, 'stop-verify.js', Object.assign({ hook_event_name: 'SubagentStop' }, agent));
+  assert.strictEqual(stopAgent().code, 2, 'the agent itself is held to its zone');
+  assert.strictEqual(hook(root, 'stop-verify.js', {}).code, 0, 'still at it');
+  for (let i = 0; i < 3; i++) stopAgent(); // released after maxStopBlocks, with its work failing
+  const after = hook(root, 'stop-verify.js', {});
+  assert.strictEqual(after.code, 2, 'the agent is gone: the session answers for the zone');
+  assert.match(after.err, /boom: 3 tests failed/);
+});
+
+test('stop: activity goes stale, so an agent that was killed cannot hide a zone', () => {
+  const root = makeProject();
+  install(root, '--set', `zones.frontend.verify=${JSON.stringify([FAIL])}`);
+  write(root, 'src/app/people/people.component.ts', 'export class PeopleComponent { n = 1; }\n');
+  edited(root, 'src/app/people/people.component.ts', { agent_id: 'a1', agent_type: 'forge-frontend-dev' });
+  const file = path.join(root, '.claude', 'forge', '.state', 'activity.json');
+  const activity = JSON.parse(fs.readFileSync(file, 'utf8'));
+  activity.frontend.at -= 16 * 60000;
+  fs.writeFileSync(file, JSON.stringify(activity));
+  assert.strictEqual(hook(root, 'stop-verify.js', {}).code, 2);
+});
+
+test('updating a project ties its knip command to the frontend, so a backend-only check leaves it out', () => {
+  const root = makeProject();
+  install(root);
+  const tool = counter();
+  setup(root, '--set', `deadCode.commands=${JSON.stringify(['npx knip --no-config-hints', { command: tool.command, zone: 'frontend' }])}`);
+  setup(root);
+  assert.deepStrictEqual(configOf(root).deadCode.commands[0], { command: 'npx knip --no-config-hints', zone: 'frontend' });
+  setup(root, '--set', `deadCode.commands=${JSON.stringify([{ command: tool.command, zone: 'frontend' }])}`);
+  check(root, '--zone', 'backend');
+  assert.strictEqual(tool.runs(), 0);
+  check(root, '--zone', 'frontend');
+  assert.strictEqual(tool.runs(), 1);
+});
+
 test('stop: an oversized slice is reported once', () => {
   const root = makeProject();
   install(root, '--set', 'changeSize.maxLines=5');

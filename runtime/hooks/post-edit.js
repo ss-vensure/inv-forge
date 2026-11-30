@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict';
-// PostToolUse (Edit | Write | MultiEdit). Checks the structure rules on the file as it now is.
+// PostToolUse (Edit | Write | MultiEdit). Records who wrote where, and checks the structure rules on
+// the file as it now is.
 // Exit 2 does not undo the edit: it hands the finding straight back to Claude, which has to fix
 // it. Anything left unfixed is caught again when the turn ends.
 
@@ -10,10 +11,19 @@ const rules = require('../rules');
 const input = lib.readStdinJson();
 const config = lib.loadConfig();
 const rel = lib.relPath((input.tool_input || {}).file_path);
-const mode = lib.mode(config, 'architecture');
-if (!config || !rel || mode === 'off') process.exit(0);
+if (!config || !rel) process.exit(0);
 
+// Who is working where: the stop hook holds a session to the zones it (or its agents) wrote in, and
+// leaves alone a zone that another session, or an agent still running, is in the middle of.
 const state = lib.loadState(input.session_id);
+state.zones = [...new Set((state.zones || []).concat(lib.noteEdit(config, input, rel)))];
+
+const mode = lib.mode(config, 'architecture');
+if (mode === 'off') {
+  lib.saveState(input.session_id, state);
+  process.exit(0);
+}
+
 const groups = rules.newViolations(config, [rel]).filter((g) => {
   const exception = lib.activeException('architecture/' + g.rule, rel);
   if (!exception) return true;

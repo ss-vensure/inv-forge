@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.6.0
+
+Build and tests run once per state of the code, by whoever owns the work. Nothing is checked less; it is
+checked once. Measured on a six-slice feature of a real project: 46% of the builder agents' time went to
+builds, tests and `check.js`, most of it the same run repeated (the agent by hand, then `check.js`, then the
+hook), and `check.js` built both zones about 64 times at two to three minutes each.
+
+- **A pass is shared.** `check.js`, the stop hook, the agents and every session record and reuse the same
+  result per zone (`.state/verified.json`): the commit, the uncommitted files of the zone and the uncommitted
+  files of no zone (`package.json`). Any change is a new state and is built. `check.js --fresh` builds anyway;
+  `--base` and `--ci` always build.
+- **`check.js` builds the zones the uncommitted work touches**, not all of them. `--all` builds every zone;
+  `--base` and `--ci` still do.
+- **`check.js --zone <name>`** judges one zone alone: its files, its build, its tests. It is what an agent
+  runs, and what lets a backend agent and a frontend agent build the same slice at the same time. A
+  `deadCode` or `audit` command can carry a `zone` (`{ "command": ..., "zone": "frontend" }`); setup ties knip
+  to the frontend.
+- **The stop hook holds a session to its own work.** A zone that an agent of the session is still building is
+  left to the agent (held when it finishes; the session is held at the stop that follows, and is told what was
+  left out). A zone that another session is writing in, and this one never edited, is that session's. Before,
+  a coordinating session and the session doing the work both ran the build against half-written code, at the
+  same time. Activity older than 15 minutes (`activity.staleMinutes`) no longer counts, so an agent that was
+  killed cannot hide a zone.
+- **Agents** run only the tests of what they are changing while they work, then the whole zone once with
+  `check.js --zone`, and are told not to repeat it by hand.
+- **Routing.** The plan cuts the work into slices under the size limit, high-risk changes in a slice of their
+  own, each with its API contract; zone agents of one slice are launched together.
+- The result file gains `zones` (the `--zone` scope, or null). Schema stays 2.
+
+Not verified by a machine: the size of a slice is still advisory in an existing project (`changeSize: warn`).
+
 ## 0.5.0
 
 Tools that answer instead of Claude guessing.

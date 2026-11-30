@@ -241,6 +241,82 @@ function saveState(sessionId, state) {
   writeJson(stateFile(sessionId), state);
 }
 
+// ---- what already passed, and who is working where --------------------------
+// Both are shared by every session and by check.js, because they are facts about the working tree, not
+// about a conversation. Losing either file costs a repeated build, never a skipped one.
+
+const VERIFIED_FILE = path.join(STATE_DIR, 'verified.json');
+const ACTIVITY_FILE = path.join(STATE_DIR, 'activity.json');
+
+const inZonePaths = (config, name) => (f) => matchAny(f.path, ((config.zones || {})[name] || {}).paths);
+
+// Identifies the exact state of a zone: the commit it sits on, every uncommitted file in it, and every
+// uncommitted file that belongs to no zone (package.json, a shared props file: they can break any build).
+// Ignored files (documents) are left out, so writing a plan does not make a zone look changed.
+function zoneStamp(config, name, files) {
+  const head = (git(['rev-parse', 'HEAD']) || 'no-commit').trim();
+  const mine = inZonePaths(config, name);
+  const shared = (f) => !zonesHolding(config, f.path).length && !matchAny(f.path, config.ignore);
+  return head + ':' + fingerprint(files.filter((f) => mine(f) || shared(f)));
+}
+
+// When this exact state of the zone last passed its build and tests (ISO time), or null.
+function passedAt(name, stamp) {
+  const entry = (readJson(VERIFIED_FILE, {}) || {})[name];
+  return entry && entry.stamp === stamp ? entry.at : null;
+}
+
+function recordPassed(name, stamp) {
+  const all = readJson(VERIFIED_FILE, {}) || {};
+  all[name] = { stamp, at: new Date().toISOString() };
+  writeJson(VERIFIED_FILE, all);
+}
+
+// The zones whose paths hold this file (the ignore list does not apply: a migration is still backend work).
+function zonesHolding(config, rel) {
+  return Object.keys((config && config.zones) || {}).filter((name) => inZonePaths(config, name)({ path: rel }));
+}
+
+// Called after every edit: who last wrote in each zone, and whether an agent is still at it.
+function noteEdit(config, input, rel) {
+  const zones = zonesHolding(config, rel);
+  if (!zones.length) return zones;
+  const all = readJson(ACTIVITY_FILE, {}) || {};
+  for (const name of zones) {
+    all[name] = {
+      session: String(input.session_id || 'no-session'),
+      agent: input.agent_id || null,
+      agentType: input.agent_id ? input.agent_type || 'sub' : null,
+      at: Date.now(),
+    };
+  }
+  writeJson(ACTIVITY_FILE, all);
+  return zones;
+}
+
+// An agent that finished is no longer at it.
+function agentStopped(agentId) {
+  const all = readJson(ACTIVITY_FILE, {}) || {};
+  let changed = false;
+  for (const a of Object.values(all)) if (a && a.agent === agentId) { a.agent = null; changed = true; }
+  if (changed) writeJson(ACTIVITY_FILE, all);
+}
+
+// Why a zone is someone else's work in progress right now, or null when the caller answers for it.
+// - an agent of this session (other than the caller) is still writing there: it is held to the zone
+//   when it finishes, and the session is held again at its next stop;
+// - another session is writing there and this one never edited it.
+// Activity goes stale, so an agent that was killed cannot hide a zone for long.
+function busyReason(config, input, state, name) {
+  const a = (readJson(ACTIVITY_FILE, {}) || {})[name];
+  const staleMs = ((config.activity && config.activity.staleMinutes) || 15) * 60000;
+  if (!a || Date.now() - a.at > staleMs) return null;
+  if (a.session === String(input.session_id || 'no-session')) {
+    return a.agent && a.agent !== (input.agent_id || null) ? `the ${a.agentType} agent is still working there` : null;
+  }
+  return (state.zones || []).includes(name) ? null : 'another session is working there';
+}
+
 // ---- agents ----------------------------------------------------------------
 
 // The agents setup installs in .claude/agents/. `zone` is the only one an agent builds in (null: any).
@@ -346,6 +422,7 @@ module.exports = {
   toPosix, relPath, globToRegex, matchAny, zoneOf, skillsFor, isTest, isTddProtected,
   git, isGitRepo, changedFiles, addedLines, fingerprint, hasNewTest, TEST_DECLARATION,
   loadExceptions, isExpired, activeException,
+  zoneStamp, passedAt, recordPassed, zonesHolding, noteEdit, agentStopped, busyReason,
   AGENTS, agentRequires, loadedSkills, recordSkills,
   loadState, saveState, countSuppressions, newSuppressions, run,
 };

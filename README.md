@@ -57,7 +57,7 @@ follow that route:
 |---|---|
 | question | An answer. Nothing else starts. |
 | small | One zone, a few files: test first, change, verify. No plan, no agents. |
-| feature | Design with the user, a plan the user approves, each zone built by its agent, independent review. |
+| feature | Design with the user, a plan the user approves and that cuts the work into small slices, each zone built by its agent (the zones of one slice at the same time), independent review. |
 | bug | The debugger agent: root cause with evidence, a test that fails because of it, then the fix. |
 | refactor | No behaviour change; tests green before and after. |
 
@@ -95,14 +95,35 @@ it is migrated. The maintainer sets the modes; a Claude session cannot edit them
 | `protected` | `.claude/forge`, the hook wiring and `node_modules` are read-only | on edit, on shell command |
 | `architecture` | Structure rules: layers point inward, no data access in the Api layer, no query in a loop, records for data carriers, libraries used as shipped, no `any`, file size | after each edit, end of turn |
 | `deadCode` | No commented-out code or ownerless TODO in a change; unused-code tools (knip) when the project has them | end of turn, `check.js` |
-| `verify` | Build and tests of the touched zone pass | end of turn |
+| `verify` | Build and tests of the zones the session wrote in pass | end of turn |
 | `review` | From medium risk up, the change was reviewed by agents that did not write it (`forge-review`) | end of turn |
 | `changeSize` | A slice stays under the line limit | end of turn (advisory) |
 | `audit` | No known-vulnerable packages | `check.js --audit` |
 
-`node .claude/forge/check.js` runs every check on the uncommitted work. `--base main` checks everything a branch
-adds, `--packet` writes the review packet, `--audit` looks for vulnerable packages, `--ci` adds commands
-that need a database, `--out file.json` writes the result in a fixed format, `--metrics` shows the history.
+`node .claude/forge/check.js` runs every check on the uncommitted work, and the build and tests of the zones it
+touches. `--zone backend` limits everything to one zone, `--all` builds every zone, `--base main` checks
+everything a branch adds, `--packet` writes the review packet, `--audit` looks for vulnerable packages, `--ci`
+adds commands that need a database, `--out file.json` writes the result in a fixed format, `--metrics` shows
+the history.
+
+### Build and tests run once
+
+Builds and test suites are where the time goes, so a result is never thrown away:
+
+- **A pass is shared.** When a zone passes, its exact state is recorded: the commit, its uncommitted files and
+  the uncommitted files that belong to no zone. `check.js`, the hook that ends a turn, the agents and every
+  other session reuse it for as long as nothing changes, and say so when they do. `check.js --fresh` runs
+  anyway; a branch check (`--base`) and `--ci` always run.
+- **A session answers for its own work.** The hook that ends a turn does not judge a zone an agent is still
+  building (the agent is held when it finishes, the session at the stop that follows), nor a zone another
+  session is writing in and this one never edited. So a session that coordinates others runs no build, and
+  two builds never run on the same half-written tree.
+- **An agent is judged on its zone.** It runs the tests of what it is changing while it works and
+  `check.js --zone <zone>` once at the end. That is also what lets the backend and the frontend of one slice
+  be built at the same time.
+
+What this does not do: it cannot know about a build you ran by hand, and it trusts file size and modification
+time, not content.
 
 ### Skills: which ones, and when
 

@@ -23,8 +23,19 @@ How you work:
    more than it describes, stop and report that. Do not design on your own.
 2. One acceptance criterion at a time: write the test named as readable behaviour, run it and see it fail,
    write the least code that passes, refactor.
-3. Stay inside `api/`. Anything outside it belongs to another agent: report what it needs instead.
+3. Stay inside `api/`. Anything outside it belongs to another agent, which may be building at this very
+   moment: report what it needs instead, and never run its build or its tests.
 4. Delete what you replace. No commented-out code, no TODO without an owner, no suppressed warning.
+
+Tests, without running the same thing three times:
+
+- While you work, run only the tests of what you are changing: `dotnet test <the test project> --filter
+  <class or name>`. The whole suite on every step is minutes spent learning nothing new.
+- When the slice is complete, run everything once: `node .claude/forge/check.js --zone backend`. It builds
+  the backend, runs all its tests and applies every check to your files. Give it a timeout of ten minutes
+  so it is not sent to the background. Do not run the full suite by hand before or after it.
+- The hook that lets you finish reuses that result when no file changed since, so finishing costs nothing
+  more. If you edit after it, run it again.
 
 You cannot finish while the build or the tests of the backend fail, or a structure rule is broken: fix the
 cause. If a rule cannot be met, stop and say why. Only the user grants an exception.

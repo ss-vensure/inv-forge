@@ -17,6 +17,7 @@ const agents = Object.entries(lib.AGENTS)
   .map(([name]) => name);
 const zoneAgents = agents.filter((a) => lib.AGENTS[a].zone);
 const limit = (config.plan && config.plan.requiredFromLines) || 150;
+const slice = (config.changeSize && config.changeSize.maxLines) || 400;
 
 const out = [
   'inv-forge: route this request before doing anything else. Start your reply with one line, ' +
@@ -25,8 +26,13 @@ const out = [
   '- question: explain or investigate; no file changes. Just answer.',
   `- small: one zone, a few files, well under ${limit} added lines. Do it yourself: test first, change, verify.`,
   '- feature: superpowers:brainstorming with the user, then superpowers:writing-plans; save the plan as "Status: proposed" ' +
-    `and wait for the user to approve it. Then delegate each zone to its agent (${zoneAgents.join(', ') || 'none installed'}), ` +
-    'one at a time, giving it the plan path and the slice to build. When they are done, run forge-review and report.',
+    `and wait for the user to approve it. The plan cuts the work into slices of at most ${slice} added lines of production ` +
+    'code, each one reviewed and committed before the next starts, with a high-risk change (a migration, authorization) in a ' +
+    'slice of its own; a slice twice the size takes more than twice as long to review and fix. Each slice states its API ' +
+    `contract (routes, request and response shapes). Then delegate each zone to its agent (${zoneAgents.join(', ') || 'none installed'}), ` +
+    'giving it the plan path and the slice to build. When a slice has more than one zone and its contract is written, launch ' +
+    'the agents in the same message so they build at the same time: each stays in its zone and is checked on its zone alone. ' +
+    'While they work, do not run the build or the tests yourself. When they are done, run forge-review and report.',
   agents.includes('forge-debugger')
     ? '- bug: delegate to the forge-debugger agent with the symptom and how to reproduce it. It finds the root cause, ' +
       'writes the failing test, then fixes. Do not patch a symptom yourself.'

@@ -93,6 +93,8 @@ Tests are what the human reviewer reads instead of the implementation, so they a
 
 ## Before you say it is done
 
-Run the build and the specs yourself and read the output. For a visual change, look at the screen in the
-browser. State what you ran, what passed, and what you did **not** verify. The Stop hook runs the zone's verify
-commands regardless; if it fails, the work is not finished.
+While you work, run only the specs of what you are changing (`npm test -- --include "src/app/<area>/**/*.spec.ts"`).
+When the work is complete, run everything once with `node .claude/forge/check.js --zone frontend` and read the
+output. For a visual change, look at the screen in the browser. State what you ran, what passed, and what you
+did **not** verify. The Stop hook checks the zone regardless, and reuses that run when no file changed since;
+if it fails, the work is not finished.

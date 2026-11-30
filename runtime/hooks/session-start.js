@@ -28,8 +28,13 @@ out.push('1. New feature or behaviour change: use superpowers:brainstorming, the
 out.push('2. Bug: use superpowers:systematic-debugging. Find the root cause before changing code.');
 out.push('3. Test first (superpowers:test-driven-development). Tests are the specification a human reviews: ' +
   'name them as readable behaviour (given / when / then) and write one per acceptance criterion.');
-out.push(`4. Work in vertical slices of at most ${config.changeSize.maxLines} added lines of production code. ` +
-  'When a slice works, tell the user it is ready to commit before starting the next.');
+out.push(`4. Work in vertical slices of at most ${config.changeSize.maxLines} added lines of production code, cut that way in the plan, ` +
+  'with a high-risk change (a migration, authorization) in a slice of its own. When a slice works, tell the user it is ready to ' +
+  'commit before starting the next. Review and fixes grow faster than the slice does: a large slice is the slow way.');
+out.push('   Build and tests run once per state of the code. While you work, run only the tests of what you are changing. When a ' +
+  'zone is complete, `node .claude/forge/check.js --zone <zone>` runs all of it once; the hook that ends the turn, check.js and ' +
+  'every other session reuse a pass while the files are unchanged, so never repeat a full run by hand. Do not run the build or ' +
+  'the tests of a zone an agent is building: it is checked when the agent finishes.');
 out.push('5. Before saying anything is done: superpowers:verification-before-completion. ' +
   'Report what you ran, what passed, and explicitly what you did NOT verify.');
 out.push(`6. A change of ${(config.review && config.review.requiredFromRisk) || 'medium'} risk or higher is reviewed by agents that did not write it: ` +
@@ -60,7 +65,7 @@ out.push(`- tdd: ${m('tdd')} - a test must change before behaviour code changes`
 out.push(`- suppressions: ${m('suppressions')} - no pragma/NoWarn/eslint-disable/skipped tests/::ng-deep`);
 out.push(`- protected: ${m('protected')} - .claude/forge, hook wiring and vendor packages are read-only`);
 out.push(`- architecture: ${m('architecture')} - layers, no data access in the Api layer, no query in a loop, libraries used as shipped, file size (existing violations are in the baseline; adding one is refused)`);
-out.push(`- verify: ${m('verify')} - build and tests of the touched zone must pass before the turn ends`);
+out.push(`- verify: ${m('verify')} - build and tests of the zones this session wrote in must pass before the turn ends (a state that already passed is not built again)`);
 out.push(`- changeSize: ${m('changeSize')} - slice size limit`);
 out.push(`- plan: ${m('plan')} - an approved plan before a change grows past the size threshold`);
 out.push(`- security: ${m('security')} - no secrets; no real personal data in tests or fixtures`);

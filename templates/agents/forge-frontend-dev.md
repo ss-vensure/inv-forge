@@ -21,8 +21,22 @@ How you work:
    write the least code that passes, refactor.
 3. Use a Prismatic component when one exists; Syncfusion when Prismatic has none; compose them. Never modify,
    patch or restyle a library component.
-4. Stay inside `src/`. If the slice needs an endpoint that does not exist, report it instead of inventing it.
+4. Stay inside `src/`. The backend may be being built at this very moment by another agent: code against the
+   API contract written in the plan, and never run the backend's build or tests. If the slice needs an
+   endpoint the plan does not describe, report it instead of inventing it.
 5. Delete what you replace. No commented-out code, no TODO without an owner, no `any`.
+
+Specs, without running the same thing three times:
+
+- While you work, run only the specs of what you are changing: `npm test -- --include
+  "src/app/<area>/**/*.spec.ts"` (if this project's test script does not pass `--include` on, use
+  `npx ng test --watch=false --include ...`). The whole suite on every step is minutes spent learning
+  nothing new.
+- When the slice is complete, run everything once: `node .claude/forge/check.js --zone frontend`. It builds
+  the app, runs all the specs and applies every check to your files. Give it a timeout of ten minutes so it
+  is not sent to the background. Do not run the full suite by hand before or after it.
+- The hook that lets you finish reuses that result when no file changed since, so finishing costs nothing
+  more. If you edit after it, run it again.
 
 You cannot finish while the build or the specs of the frontend fail, or a structure rule is broken: fix the
 cause. If a rule cannot be met, stop and say why. Only the user grants an exception.

@@ -116,6 +116,8 @@ Tests are what the human reviewer reads instead of the implementation, so they a
 
 ## Before you say it is done
 
-Run the build and the tests yourself and read the output. State what you ran, what passed, and what you did
-**not** verify (for example: "endpoint tests need SQL Server and were not run here"). The Stop hook runs the
-zone's verify commands regardless; if it fails, the work is not finished.
+While you work, run only the tests of what you are changing (`dotnet test <test project> --filter ...`). When
+the work is complete, run everything once with `node .claude/forge/check.js --zone backend` and read the
+output. State what you ran, what passed, and what you did **not** verify (for example: "endpoint tests need
+SQL Server and were not run here"). The Stop hook checks the zone regardless, and reuses that run when no file
+changed since; if it fails, the work is not finished.

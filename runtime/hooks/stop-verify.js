@@ -7,7 +7,8 @@
 //     row the turn is released with a loud message to the user, so a session can never loop forever.
 //   - advisories ("warn" findings, high-risk files, exceptions used, slice too large): reported
 //     back once per state of the working tree, so Claude tells the user, and then the turn may end.
-// Build and tests are skipped when the working tree is byte-for-byte what already passed.
+// Build and tests are skipped when the zone is byte-for-byte what already passed, whoever ran them.
+// A zone that an agent is still building, or that belongs to another session, is left to its owner.
 
 const fs = require('fs');
 const path = require('path');
@@ -22,12 +23,25 @@ const config = lib.loadConfig();
 if (!config || !lib.isGitRepo()) process.exit(0);
 
 const agent = input.hook_event_name === 'SubagentStop' ? lib.AGENTS[input.agent_type] : null;
-if (input.hook_event_name === 'SubagentStop' && !agent) process.exit(0); // not one of ours: nothing to hold it to
+if (input.hook_event_name === 'SubagentStop' && !agent) {
+  if (input.agent_id) lib.agentStopped(input.agent_id);
+  process.exit(0); // not one of ours: nothing to hold it to
+}
 
 const state = lib.loadState(input.session_id);
 const inZone = (name) => (f) => lib.matchAny(f.path, (config.zones[name] || {}).paths);
 const all = lib.changedFiles();
-const files = agent && agent.zone ? all.filter(inZone(agent.zone)) : all;
+// Work in progress that is someone else's is not judged here: a zone an agent is still building (it is
+// held to it when it finishes, and this session at its next stop), or one another session is writing
+// in and this one never touched. Judging it would run the build against half-written code, and two
+// builds of the same tree at once.
+const busy = {};
+for (const name of Object.keys(config.zones || {})) {
+  const why = all.some(inZone(name)) ? lib.busyReason(config, input, state, name) : null;
+  if (why) busy[name] = why;
+}
+const scoped = agent && agent.zone ? all.filter(inZone(agent.zone)) : all;
+const files = scoped.filter((f) => !Object.keys(busy).some((name) => inZone(name)(f)));
 const fp = lib.fingerprint(all);
 const zones = checks.zonesTouched(config, files);
 
@@ -64,13 +78,17 @@ if (files.length) {
 }
 
 // 2. Build and tests of what was touched.
-//    A zone is skipped when its files are byte-for-byte what already passed, whoever ran it.
-state.verified = state.verified || {};
-const zoneFp = (name) => lib.fingerprint(all.filter(inZone(name)));
-const stale = zones.filter((name) => state.verified[name] !== zoneFp(name));
+//    A zone is skipped when its files are byte-for-byte what already passed, whoever ran it: this
+//    session, another one, an agent, or check.js.
+const stamp = (name) => lib.zoneStamp(config, name, all);
+const stale = zones.filter((name) => !lib.passedAt(name, stamp(name)));
 if (lib.mode(config, 'verify') !== 'off' && stale.length) {
+  const before = Object.fromEntries(stale.map((name) => [name, stamp(name)]));
   const results = checks.verify(config, stale);
-  for (const name of stale) if (results.every((r) => r.zone !== name || r.ok)) state.verified[name] = zoneFp(name);
+  // Recorded only if the zone is still what was built: an edit during the run means it was not verified.
+  for (const name of stale) {
+    if (results.every((r) => r.zone !== name || r.ok) && stamp(name) === before[name]) lib.recordPassed(name, before[name]);
+  }
   const failed = checks.describeFailures(results);
   if (failed) report('verify', lib.mode(config, 'verify') === 'block' ? failed : 'Verification is failing:\n' + failed);
 }
@@ -88,6 +106,7 @@ if (agent) {
   if (!failures.length || (state[key] || 0) >= config.maxStopBlocks) {
     state[key] = 0;
     lib.saveState(input.session_id, state);
+    if (input.agent_id) lib.agentStopped(input.agent_id);
     if (failures.length) process.stderr.write('inv-forge: this agent stopped with failing checks. Its work is NOT done.\n');
     process.exit(0);
   }
@@ -170,5 +189,15 @@ if (advisories.length && state.lastAdvised !== fp) {
   state.warnings = [];
   state.exceptionsUsed = [];
   finish(2, 'inv-forge: before ending the turn, report the following to the user in plain words:\n\n' + advisories.join('\n\n'));
+}
+// An agent of this session still at work: say what was left out, so nobody reads this stop as "all checked".
+const waiting = Object.entries(busy).filter(([, why]) => /agent/.test(why));
+if (waiting.length) {
+  lib.saveState(input.session_id, state);
+  process.stdout.write(JSON.stringify({
+    systemMessage: 'inv-forge: not checked at this stop - ' + waiting.map(([name, why]) => `${name} (${why})`).join(', ') +
+      '. It is checked when the agent finishes, and again when the turn that follows ends.',
+  }) + '\n');
+  process.exit(0);
 }
 finish(0);
