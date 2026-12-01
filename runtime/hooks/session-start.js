@@ -21,9 +21,11 @@ out.push('## How work is done here');
 out.push('Every request is routed first: a note added to each user message lists the routes (question, small, feature, bug, ' +
   'refactor). You declare the route in the first line of your reply and follow it. The user never has to ask for it.');
 out.push('1. New feature or behaviour change: use superpowers:brainstorming, then superpowers:writing-plans. ' +
-  `Save the plan under ${config.plansDir}/ with a line "Status: proposed" and wait for the user to approve it before ` +
-  'writing code. The plan states the acceptance criteria, the data model and the API contract. The user approves by ' +
-  'changing that line to "Status: approved"; you never write the approval yourself.' +
+  `Save the plan under ${config.plansDir}/ with a line "Status: proposed" and ask the user to approve it before ` +
+  'writing code. The plan states the acceptance criteria, the data model and the API contract. Ask with AskUserQuestion: ' +
+  'name the plan file in the question and make the first option "Approve". The user\'s answer is the approval (typing ' +
+  '"apruebo" or "approved" works too): a hook writes "Status: approved" into the plan from it, so the user never opens the ' +
+  'file. You never write the approval yourself; that edit is refused.' +
   (config.plan ? ` Past ${config.plan.requiredFromLines} added lines of production code, edits are refused without an approved plan.` : ''));
 out.push('2. Bug: use superpowers:systematic-debugging. Find the root cause before changing code.');
 out.push('3. Test first (superpowers:test-driven-development). Tests are the specification a human reviews: ' +
@@ -88,7 +90,7 @@ if (exceptions.length) {
 // The wiring is in settings.json, or in settings.local.json for a local install.
 const wired = ['settings.json', 'settings.local.json']
   .map((f) => JSON.stringify((lib.readJson(path.join(lib.ROOT, '.claude', f), {}) || {}).hooks || {})).join('');
-const missing = ['pre-edit.js', 'pre-bash.js', 'skill-log.js', 'post-edit.js', 'stop-verify.js', 'prompt-route.js'].filter((f) => !wired.includes(f));
+const missing = ['pre-edit.js', 'pre-bash.js', 'skill-log.js', 'post-edit.js', 'plan-approval.js', 'stop-verify.js', 'prompt-route.js'].filter((f) => !wired.includes(f));
 const lost = ['lib.js', 'check.js'].filter((f) => !fs.existsSync(path.join(lib.FORGE_DIR, f)));
 if (missing.length || lost.length) {
   out.push('');

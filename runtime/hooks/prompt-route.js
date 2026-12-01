@@ -5,6 +5,7 @@
 // It classifies nothing itself: Claude declares the route, in the open, where the user can correct it.
 
 const lib = require('../lib');
+const approval = require('../approval');
 
 const input = lib.readStdinJson();
 const config = lib.loadConfig();
@@ -19,14 +20,29 @@ const zoneAgents = agents.filter((a) => lib.AGENTS[a].zone);
 const limit = (config.plan && config.plan.requiredFromLines) || 150;
 const slice = (config.changeSize && config.changeSize.maxLines) || 400;
 
+// The user's own words approve a plan: "apruebo", or "sí" to the question that asked for it.
+const said = lib.mode(config, 'plan') === 'off' ? { approved: [], unclear: [] } : approval.fromPrompt(config, input);
+if (said.approved.length) {
+  process.stdout.write(`inv-forge: the user approved ${said.approved.join(', ')} with this message. The plan now says ` +
+    '"Status: approved" (written by a hook from their words). Do not ask again and do not edit that line; go on with the plan.\n');
+  process.exit(0);
+}
+const unclear = said.unclear.length
+  ? [`inv-forge: the user approved, but ${said.unclear.length} plans are waiting (${said.unclear.join(', ')}) and the message ` +
+    'does not say which. Nothing was approved. Ask which one, with AskUserQuestion, one question per plan naming its file.']
+  : [];
+
 const out = [
+  ...unclear,
   'inv-forge: route this request before doing anything else. Start your reply with one line, ' +
     '"Route: <name> - <reason in a few words>", so the user can correct it. If it continues work already routed, ' +
     'write "Route: continuing <name>". Between two routes, take the heavier one.',
   '- question: explain or investigate; no file changes. Just answer.',
   `- small: one zone, a few files, well under ${limit} added lines. Do it yourself: test first, change, verify.`,
   '- feature: superpowers:brainstorming with the user, then superpowers:writing-plans; save the plan as "Status: proposed" ' +
-    `and wait for the user to approve it. The plan cuts the work into slices of at most ${slice} added lines of production ` +
+    'and ask the user to approve it with AskUserQuestion: name the plan file in the question and make the first option ' +
+    '"Approve". Their answer is the approval (so is typing "apruebo" or "approved"); a hook writes it into the plan, the user ' +
+    `never has to open the file, and you never write it. The plan cuts the work into slices of at most ${slice} added lines of production ` +
     'code, each one reviewed and committed before the next starts, with a high-risk change (a migration, authorization) in a ' +
     'slice of its own; a slice twice the size takes more than twice as long to review and fix. Each slice states its API ' +
     `contract (routes, request and response shapes). Then delegate each zone to its agent (${zoneAgents.join(', ') || 'none installed'}), ` +

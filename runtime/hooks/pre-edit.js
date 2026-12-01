@@ -71,8 +71,9 @@ const plansDir = String(config.plansDir || '').replace(/\/+$/, '');
 const APPROVAL = /^\s*Status:\s*approved\b/im;
 if (plansDir && rel.startsWith(plansDir + '/') && APPROVAL.test(after) && !APPROVAL.test(before)) {
   enforce('plan',
-    `"Status: approved" in ${rel} is written by the user, not by Claude.\n` +
-    'Save the plan with "Status: proposed", show it to the user, and wait for them to approve it.');
+    `"Status: approved" in ${rel} is never written by Claude.\n` +
+    'Save the plan with "Status: proposed", then ask the user with AskUserQuestion: name this file in the question and ' +
+    'make the first option "Approve". A hook writes the approval when they answer; they do not have to edit the file.');
 }
 
 // 5. The skills that govern this file (ours and the official ones) must have been loaded in
@@ -127,7 +128,8 @@ if (zone) {
       enforce('plan',
         `This change already adds ${size} lines of production code and there is no approved plan for it.\n` +
         `Stop coding. Write the plan under ${plansDir}/ (acceptance criteria, data model, API contract) with ` +
-        '"Status: proposed", show it to the user, and continue only after they change it to "Status: approved".');
+        '"Status: proposed", then ask the user to approve it with AskUserQuestion (name the file in the question, first ' +
+        'option "Approve"). Continue only after they approve: a hook writes it into the plan from their answer.');
     }
   }
 }

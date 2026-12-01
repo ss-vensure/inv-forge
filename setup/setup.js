@@ -300,12 +300,13 @@ const FORGE_HOOKS = {
   PostToolUse: [
     { matcher: 'Skill|Read', hooks: [{ type: 'command', command: hookCmd('skill-log.js') }] },
     { matcher: 'Edit|Write|MultiEdit', hooks: [{ type: 'command', command: hookCmd('post-edit.js') }] },
+    { matcher: 'AskUserQuestion', hooks: [{ type: 'command', command: hookCmd('plan-approval.js') }] },
   ],
   Stop: [{ hooks: [{ type: 'command', command: hookCmd('stop-verify.js'), timeout: 1800 }] }],
   SubagentStop: [{ hooks: [{ type: 'command', command: hookCmd('stop-verify.js'), timeout: 1800 }] }],
   UserPromptSubmit: [{ hooks: [{ type: 'command', command: hookCmd('prompt-route.js') }] }],
 };
-const WIRED_HOOKS = ['session-start.js', 'pre-edit.js', 'pre-bash.js', 'skill-log.js', 'post-edit.js', 'stop-verify.js', 'prompt-route.js'];
+const WIRED_HOOKS = ['session-start.js', 'pre-edit.js', 'pre-bash.js', 'skill-log.js', 'post-edit.js', 'plan-approval.js', 'stop-verify.js', 'prompt-route.js'];
 
 // The agents a routed request is delegated to, and the zone each one needs (null: any project).
 // Keep in step with AGENTS in runtime/lib.js; a test checks it.

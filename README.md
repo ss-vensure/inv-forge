@@ -88,7 +88,7 @@ it is migrated. The maintainer sets the modes; a Claude session cannot edit them
 | Control | Checks | When |
 |---|---|---|
 | `skills` | The skills that govern a file, ours and the official ones, were loaded before it is edited; the finishing skill before the turn ends | on edit, end of turn |
-| `plan` | Past a size threshold, a plan the user marked `Status: approved` exists. Claude cannot write the approval | on edit |
+| `plan` | Past a size threshold, a plan the user approved exists. The user approves by answering; Claude cannot write the approval | on edit |
 | `tdd` | A new test is declared before behaviour code changes | on edit |
 | `suppressions` | No `#pragma warning disable`, `NoWarn`, `eslint-disable`, `@ts-ignore`, skipped or focused tests, `::ng-deep` | on edit |
 | `security` | No secrets in any file; no real personal data in tests or fixtures | on edit, end of turn |
@@ -213,7 +213,11 @@ configuration) and what the added lines do (deleting data, changing access, mone
 announced to the user when the turn ends.
 
 - **Before the code:** past `plan.requiredFromLines` added lines, edits are refused until the user has approved
-  a plan. Reviewing one page of intent is cheaper than reviewing a thousand lines of result.
+  a plan. Reviewing one page of intent is cheaper than reviewing a thousand lines of result. Approving is
+  answering: Claude asks with a question that names the plan file, and choosing "Approve" (or typing
+  "apruebo" / "approved", or "sí" to that question) is the approval. A hook writes `Status: approved` and
+  where it came from into the plan; the user never opens the file. Claude cannot write it: only the user's
+  answer and the user's message reach that hook. Editing the line by hand still works.
 - **Independent review:** from medium risk up, the turn cannot end until `forge-review` has run: one agent per
   lens (correctness, security, data, architecture, simplicity, tests), then an attempt to refute each finding,
   so only confirmed problems reach the user.

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.0
+
+Approving a plan is answering a question, not editing a file.
+
+- Claude asks with `AskUserQuestion`, naming the plan file, with "Approve" as the first option. A new hook
+  (`plan-approval.js`, on that tool's result) writes `Status: approved` into the plan when the user chooses
+  it, with a line saying when and how it was approved.
+- Typing it works too: "apruebo", "approved", "sí, apruebo el plan", "LGTM", optionally with the plan's file
+  name. A bare "sí" / "yes" / "ok" counts only when Claude's last message asked to approve exactly one plan.
+  With several plans waiting, an approval that names none approves none, and Claude is told to ask which.
+- What is not an approval: "no apruebo", an approval with a condition attached, a comment typed as the
+  answer, a yes to a question that does not name the plan.
+- Claude still cannot write the approval; the hooks read only what the user answered or typed. Editing the
+  line by hand still works.
+
 ## 0.6.0
 
 Build and tests run once per state of the code, by whoever owns the work. Nothing is checked less; it is

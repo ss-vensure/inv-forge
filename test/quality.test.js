@@ -167,13 +167,92 @@ test('past the size threshold, code needs a plan the user approved', () => {
   assert.strictEqual(writing('# People list\n\nStatus: proposed\n').code, 0);
   const forged = writing('# People list\n\nStatus: approved\n');
   assert.strictEqual(forged.code, 2);
-  assert.match(forged.err, /is written by the user, not by Claude/);
+  assert.match(forged.err, /is never written by Claude/);
 
   write(root, plan, '# People list\n\nStatus: proposed\n');
   assert.strictEqual(edit(root, component).code, 2, 'a proposed plan is not an approved one');
   write(root, plan, '# People list\n\nStatus: approved\n'); // the user's own edit
   assert.strictEqual(edit(root, component).code, 0);
   assert.match(check(root).out, /\[pass\] plan/);
+});
+
+const planText = (root, rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const answer = (root, question, picked) => hook(root, 'plan-approval.js',
+  { tool_name: 'AskUserQuestion', tool_input: { questions: [{ question }] }, tool_response: { answers: { [question]: picked } } });
+const says = (root, prompt, extra) => hook(root, 'prompt-route.js', Object.assign({ prompt }, extra));
+
+test('plan: the user approves by answering the question; nobody edits the file', () => {
+  const root = makeProject();
+  install(root, '--set', 'plan.requiredFromLines=10');
+  loadZone(root, 'frontend');
+  const plan = 'docs/forge/plans/people-list.md';
+  write(root, plan, '# People list\n\nStatus: proposed\n\n## Acceptance criteria\n');
+  write(root, 'src/app/people/big.component.ts', 'export const a = 1;\n'.repeat(15));
+  const question = `Do you approve the plan ${plan}?`;
+
+  assert.strictEqual(answer(root, question, 'Not yet').out, '');
+  assert.strictEqual(answer(root, question, 'esto tiene sentido???').out, '', 'a comment is not an approval');
+  assert.strictEqual(answer(root, 'Do you approve of the colour?', 'Approve').out, '', 'the question has to name the plan');
+  assert.match(planText(root, plan), /Status: proposed/);
+  assert.strictEqual(edit(root, 'src/app/people/people.component.ts').code, 2);
+
+  const yes = answer(root, question, 'Approve (Recommended)');
+  assert.match(JSON.parse(yes.out).hookSpecificOutput.additionalContext, /the user approved docs\/forge\/plans\/people-list\.md/);
+  assert.match(planText(root, plan), /^Status: approved\nApproved: \d{4}-\d\d-\d\d, by the user \(chose "Approve \(Recommended\)" when asked\)\n\n## Acceptance criteria/m);
+  assert.strictEqual(edit(root, 'src/app/people/people.component.ts').code, 0, 'the approved plan unlocks the work');
+  assert.strictEqual(answer(root, question, 'Approve').out, '', 'already approved: nothing to do');
+
+  // The result as the tool prints it, when no answers object comes with it.
+  write(root, plan, '# People list\n\nStatus: proposed\n');
+  hook(root, 'plan-approval.js', { tool_name: 'AskUserQuestion', tool_response: `Your questions have been answered: "${question}"="Aprobar". You can now continue.` });
+  assert.match(planText(root, plan), /Status: approved/);
+});
+
+test('plan: typing the approval works; a bare yes only answers the question that asked for it', () => {
+  const root = makeProject();
+  install(root);
+  const plan = 'docs/forge/plans/people-list.md';
+  const reset = () => write(root, plan, '# People list\n\nStatus: proposed\n');
+  const approved = () => /Status: approved/.test(planText(root, plan));
+
+  reset();
+  for (const no of ['no apruebo', 'apruebo cuando arregles el punto 3', 'approve after you fix the dates', 'sí', 'explícame el plan']) {
+    says(root, no);
+    assert.ok(!approved(), no);
+  }
+  const typed = says(root, 'Apruebo.');
+  assert.match(typed.out, /the user approved docs\/forge\/plans\/people-list\.md with this message/);
+  assert.match(planText(root, plan), /by the user \(typed "Apruebo"\)/);
+
+  for (const yes of ['approved', 'sí, apruebo el plan', 'apruebo people-list.md', 'LGTM']) {
+    reset();
+    says(root, yes);
+    assert.ok(approved(), yes);
+  }
+
+  // "sí" counts when Claude's last message asked to approve exactly this plan.
+  const transcript = path.join(root, 'transcript.jsonl');
+  const turn = (text) => fs.writeFileSync(transcript, [
+    { type: 'user', message: { content: 'build the people list' } },
+    { type: 'assistant', message: { content: [{ type: 'text', text }] } },
+  ].map((r) => JSON.stringify(r)).join('\n') + '\n');
+  reset();
+  turn('I refactored the list. Shall I go on?');
+  says(root, 'sí', { transcript_path: transcript });
+  assert.ok(!approved(), 'a yes to another question approves nothing');
+  turn(`The plan is in ${plan}. ¿Lo apruebas?`);
+  says(root, 'sí', { transcript_path: transcript });
+  assert.match(planText(root, plan), /by the user \(answered "sí" when asked to approve it\)/);
+
+  // Two plans waiting: the approval has to say which.
+  reset();
+  write(root, 'docs/forge/plans/exports.md', '# Exports\n\nStatus: proposed\n');
+  const unclear = says(root, 'apruebo');
+  assert.match(unclear.out, /2 plans are waiting .* Nothing was approved/);
+  assert.ok(!approved());
+  says(root, 'apruebo exports.md');
+  assert.match(planText(root, 'docs/forge/plans/exports.md'), /Status: approved/);
+  assert.ok(!approved(), 'only the one that was named');
 });
 
 // ---- independent review ----------------------------------------------------
