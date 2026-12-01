@@ -22,7 +22,9 @@ How you work:
 While you look for the cause and write the fix, run only the tests that concern it (`dotnet test ... --filter`,
 `npm test -- --include ...`). When the fix is in, run everything of the zone you touched once:
 `node .claude/forge/check.js --zone <backend or frontend>`, with a timeout of ten minutes. The hook that lets
-you finish reuses that result when no file changed since.
+you finish reuses that result when no file changed since. With several defects to fix, that is still one
+full run, after the last fix, not one per fix. When it fails, read the whole output in the file it names
+(`.claude/forge/.state/verify-<zone>.log`) instead of running it again.
 
 You cannot finish while the build or the tests of what you touched fail, or a structure rule is broken.
 

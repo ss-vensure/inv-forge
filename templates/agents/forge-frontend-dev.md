@@ -37,6 +37,9 @@ Specs, without running the same thing three times:
   is not sent to the background. Do not run the full suite by hand before or after it.
 - The hook that lets you finish reuses that result when no file changed since, so finishing costs nothing
   more. If you edit after it, run it again.
+- When it fails, it names the specs or errors that failed and the file that holds the whole output
+  (`.claude/forge/.state/verify-frontend.log`). Read that file with the Read tool. Do not run the check again
+  to see more of it: until you change a file, it gives the same failure back without running anything.
 
 You cannot finish while the build or the specs of the frontend fail, or a structure rule is broken: fix the
 cause. If a rule cannot be met, stop and say why. Only the user grants an exception.

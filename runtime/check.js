@@ -190,19 +190,10 @@ const reused = [];
 if (on('verify')) {
   const everyZone = !!base || ci || has('--all');
   const wanted = asked.length ? asked : everyZone ? allZones : checks.zonesTouched(config, files);
-  const stamp = (name) => lib.zoneStamp(config, name, allChanged);
   const reuse = !base && !ci && !has('--fresh');
-  const toRun = [];
-  for (const name of wanted) {
-    const at = reuse ? lib.passedAt(name, stamp(name)) : null;
-    if (at) reused.push(`${name}: unchanged since its build and tests passed at ${at}; not run again (--fresh runs them)`);
-    else toRun.push(name);
-  }
-  const before = Object.fromEntries(toRun.map((name) => [name, stamp(name)]));
-  const results = checks.verify(config, toRun, ci);
-  for (const name of toRun) {
-    if (results.every((r) => r.zone !== name || r.ok) && stamp(name) === before[name]) lib.recordPassed(name, before[name]);
-  }
+  const once = checks.verifyOnce(config, wanted, allChanged, { ci, reuse });
+  const results = once.results;
+  reused.push(...once.reused);
   record('verify', results.every((r) => r.ok), checks.describeFailures(results));
   for (const name of allZones.filter((z) => !wanted.includes(z))) {
     if (!asked.length) notRun.push(`build and tests of \`${name}\`: nothing uncommitted there (--all runs them)`);

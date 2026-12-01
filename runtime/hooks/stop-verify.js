@@ -80,15 +80,9 @@ if (files.length) {
 // 2. Build and tests of what was touched.
 //    A zone is skipped when its files are byte-for-byte what already passed, whoever ran it: this
 //    session, another one, an agent, or check.js.
-const stamp = (name) => lib.zoneStamp(config, name, all);
-const stale = zones.filter((name) => !lib.passedAt(name, stamp(name)));
-if (lib.mode(config, 'verify') !== 'off' && stale.length) {
-  const before = Object.fromEntries(stale.map((name) => [name, stamp(name)]));
-  const results = checks.verify(config, stale);
-  // Recorded only if the zone is still what was built: an edit during the run means it was not verified.
-  for (const name of stale) {
-    if (results.every((r) => r.zone !== name || r.ok) && stamp(name) === before[name]) lib.recordPassed(name, before[name]);
-  }
+//    One that already failed in this exact state is not run again either: its failure is given back.
+if (lib.mode(config, 'verify') !== 'off' && zones.length) {
+  const { results } = checks.verifyOnce(config, zones, all);
   const failed = checks.describeFailures(results);
   if (failed) report('verify', lib.mode(config, 'verify') === 'block' ? failed : 'Verification is failing:\n' + failed);
 }

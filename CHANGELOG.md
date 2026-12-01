@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.0
+
+A failure is read, not run again. Measured after 0.6.0: an agent ran a failing two-minute check three more
+times only to see other parts of the same output.
+
+- A failing build or test run names what failed (the failing tests, the compiler errors), even when the last
+  lines are a long summary, and the whole output of each zone is kept in `.state/verify-<zone>.log`.
+- A zone that failed is not run again while its files are unchanged: the same failure is given back at once,
+  by `check.js` and by the stop hook. `check.js --fresh` runs it (a locked file, a service that was down). A
+  timeout is never remembered.
+- Agents are told to read the log instead of repeating the check, and the debugger to run the whole zone once
+  after its last fix, not once per fix.
+- Setup reports, and does not change, what makes a project's backend tests slow: test classes that all share
+  one xUnit collection. (Tried and dropped: Karma's `"builderMode": "application"`. Measured on a project with
+  663 specs, it made neither the whole suite nor a single spec faster.)
+
 ## 0.7.0
 
 Approving a plan is answering a question, not editing a file.

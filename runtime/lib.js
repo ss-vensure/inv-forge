@@ -270,7 +270,33 @@ function recordPassed(name, stamp) {
   const all = readJson(VERIFIED_FILE, {}) || {};
   all[name] = { stamp, at: new Date().toISOString() };
   writeJson(VERIFIED_FILE, all);
+  forgetFailed(name);
 }
+
+// A failure is remembered the same way: the same files fail the same way, so running them again to read
+// the output once more is minutes spent on nothing. { at, detail } or null.
+const FAILED_FILE = path.join(STATE_DIR, 'failed.json');
+
+function failedAt(name, stamp) {
+  const entry = (readJson(FAILED_FILE, {}) || {})[name];
+  return entry && entry.stamp === stamp ? { at: entry.at, detail: entry.detail } : null;
+}
+
+function recordFailed(name, stamp, detail) {
+  const all = readJson(FAILED_FILE, {}) || {};
+  all[name] = { stamp, at: new Date().toISOString(), detail: String(detail || '') };
+  writeJson(FAILED_FILE, all);
+}
+
+function forgetFailed(name) {
+  const all = readJson(FAILED_FILE, {}) || {};
+  if (!(name in all)) return;
+  delete all[name];
+  writeJson(FAILED_FILE, all);
+}
+
+// Where the whole output of a zone's last build and tests is kept, for reading instead of re-running.
+const verifyLog = (name) => path.join(STATE_DIR, `verify-${String(name).replace(/[^a-zA-Z0-9_-]/g, '_')}.log`);
 
 // The zones whose paths hold this file (the ignore list does not apply: a migration is still backend work).
 function zonesHolding(config, rel) {
@@ -412,6 +438,7 @@ function run(command, timeoutSec) {
     ok: r.status === 0 && !r.error,
     timedOut,
     seconds: Math.round((Date.now() - started) / 1000),
+    output,
     tail: output.split(/\r?\n/).slice(-40).join('\n'),
   };
 }
@@ -422,7 +449,7 @@ module.exports = {
   toPosix, relPath, globToRegex, matchAny, zoneOf, skillsFor, isTest, isTddProtected,
   git, isGitRepo, changedFiles, addedLines, fingerprint, hasNewTest, TEST_DECLARATION,
   loadExceptions, isExpired, activeException,
-  zoneStamp, passedAt, recordPassed, zonesHolding, noteEdit, agentStopped, busyReason,
+  zoneStamp, passedAt, recordPassed, failedAt, recordFailed, verifyLog, zonesHolding, noteEdit, agentStopped, busyReason,
   AGENTS, agentRequires, loadedSkills, recordSkills,
   loadState, saveState, countSuppressions, newSuppressions, run,
 };

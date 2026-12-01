@@ -374,6 +374,57 @@ test('a zone that passed is not built again: check.js, the stop hook and other s
   assert.strictEqual(frontend.runs(), 4, 'so is a changed file that belongs to no zone');
 });
 
+test('a failure names what failed, keeps its whole output, and is not run again until a file changes', () => {
+  const root = makeProject();
+  const marker = path.join(os.tmpdir(), `forge-fail-${process.pid}-${Date.now()}`).replace(/\\/g, '/');
+  const runs = () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').length : 0);
+  const script = (code) => write(root, 'tools/specs.js', `require('fs').appendFileSync('${marker}', 'x');\n` +
+    `console.log('  [FAIL] People.rejects_a_negative_age');\nfor (let i = 0; i < 100; i++) console.log('| route ' + i + ' | 3 queries |');\nprocess.exit(${code});\n`);
+  script(1);
+  install(root, '--set', `zones.frontend.verify=${JSON.stringify(['node tools/specs.js'])}`);
+  write(root, 'src/app/people/people.component.ts', 'export class PeopleComponent { n = 1; }\n');
+
+  const first = check(root, '--zone', 'frontend');
+  assert.strictEqual(first.code, 1);
+  assert.match(first.out, /What failed:\s+\[FAIL\] People\.rejects_a_negative_age/, 'the line that matters, though it is 100 lines up');
+  assert.match(first.out, /The whole output is in \.claude\/forge\/\.state\/verify-frontend\.log/);
+  const log = fs.readFileSync(path.join(root, '.claude', 'forge', '.state', 'verify-frontend.log'), 'utf8');
+  assert.match(log, /\$ node tools\/specs\.js\n\(FAILED, \d+s\)/);
+  assert.match(log, /\| route 0 \|/);
+  assert.strictEqual(runs(), 1);
+
+  const again = check(root, '--zone', 'frontend');
+  assert.strictEqual(again.code, 1);
+  assert.match(again.out, /FAILED \(frontend, not run again\)/);
+  assert.match(again.out, /\[FAIL\] People\.rejects_a_negative_age/, 'the same failure is given back');
+  const stopped = hook(root, 'stop-verify.js', {});
+  assert.strictEqual(stopped.code, 2);
+  assert.match(stopped.err, /not run again/);
+  assert.strictEqual(runs(), 1, 'neither the second check nor the stop hook ran it');
+
+  check(root, '--zone', 'frontend', '--fresh');
+  assert.strictEqual(runs(), 2, '--fresh runs it: the cause may have been outside the code');
+  write(root, 'src/app/people/people.component.ts', 'export class PeopleComponent { n = 22; }\n');
+  check(root, '--zone', 'frontend');
+  assert.strictEqual(runs(), 3, 'a changed file is run');
+
+  script(0);
+  const fixed = check(root, '--zone', 'frontend');
+  assert.strictEqual(fixed.code, 0, fixed.out);
+  assert.strictEqual(runs(), 4);
+  assert.strictEqual(hook(root, 'stop-verify.js', {}).code, 0, 'the pass replaces the remembered failure');
+  assert.strictEqual(runs(), 4);
+});
+
+test('setup reports what makes a project\'s own tests slow, and changes nothing about it', () => {
+  const root = makeProject();
+  for (let i = 0; i < 20; i++) write(root, `api/tests/Demo.Domain.Tests/T${i}Tests.cs`, `[Collection(DatabaseCollection.Name)]\npublic class T${i}Tests {}\n`);
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'tests');
+  const r = install(root);
+  assert.match(r.out, /Slow backend tests: 20 test classes share one xUnit collection \(DatabaseCollection\.Name\)/);
+});
+
 test('stop: a session is not held to a zone another session is working in', () => {
   const root = makeProject();
   install(root, '--set', `zones.frontend.verify=${JSON.stringify([FAIL])}`);

@@ -38,17 +38,73 @@ function zonesTouched(config, files) {
 
 // Runs each zone's verify commands in order; a zone stops at its first failure.
 // `ci` adds each zone's verifyCi commands: the ones that need a database or other service.
+// The whole output of each zone is written to a log, so a failure is read from there, not run again.
 function verify(config, zoneNames, ci) {
   const results = [];
   for (const name of zoneNames) {
     const zone = config.zones[name] || {};
+    const log = [];
     for (const command of (zone.verify || []).concat(ci ? zone.verifyCi || [] : [])) {
       const r = lib.run(command, config.verifyTimeoutSec);
-      results.push(Object.assign({ zone: name }, r));
+      const output = r.output;
+      delete r.output;
+      log.push(`$ ${command}\n(${r.ok ? 'passed' : r.timedOut ? 'TIMED OUT' : 'FAILED'}, ${r.seconds}s)\n\n${output}\n`);
+      results.push(Object.assign({ zone: name }, r, { highlights: r.ok ? [] : highlights(output) }));
       if (!r.ok) break;
     }
+    try {
+      fs.mkdirSync(lib.STATE_DIR, { recursive: true });
+      fs.writeFileSync(lib.verifyLog(name), log.join('\n' + '-'.repeat(72) + '\n'));
+    } catch (_) { /* the log is a convenience */ }
   }
   return results;
+}
+
+// The lines of an output that name what failed: a failing test, a compiler error. The last lines of a
+// long run are often a summary table, and the one line that matters is far above them.
+const FAILURE_LINE = /\[FAIL\]|^\s*Failed\s+\S|\berror\s+(CS|TS|NG|MSB|NU)\d+|\bFAILED\b|^\s*(Error|AssertionError|TypeError|ReferenceError)\b|\bERROR in\b/;
+
+function highlights(output) {
+  const seen = new Set();
+  for (const raw of String(output || '').split(/\r?\n/)) {
+    const line = raw.trim().slice(0, 300);
+    if (line && FAILURE_LINE.test(line)) seen.add(line);
+    if (seen.size >= 25) break;
+  }
+  return [...seen];
+}
+
+// Build and tests of the given zones, once per state of the code: a zone whose exact state already
+// passed is not run, and neither is one whose exact state already failed (its failure is given back).
+// `files` is the uncommitted work the state is read from. Returns { results, reused: [text] }.
+function verifyOnce(config, zoneNames, files, options) {
+  const { ci = false, reuse = true } = options || {};
+  const stamp = (name) => lib.zoneStamp(config, name, files);
+  const out = { results: [], reused: [] };
+  for (const name of zoneNames) {
+    const before = stamp(name);
+    if (reuse) {
+      const at = lib.passedAt(name, before);
+      if (at) {
+        out.reused.push(`${name}: unchanged since its build and tests passed at ${at}; not run again (--fresh runs them)`);
+        continue;
+      }
+      const failed = lib.failedAt(name, before);
+      if (failed) {
+        out.results.push({ zone: name, ok: false, cached: failed });
+        continue;
+      }
+    }
+    const results = verify(config, [name], ci);
+    out.results.push(...results);
+    // Remembered only if the zone is still what was built: an edit during the run means it was not judged.
+    if (stamp(name) !== before) continue;
+    const bad = results.filter((r) => !r.ok);
+    if (!bad.length) lib.recordPassed(name, before);
+    // A timeout says nothing about the code, so it is always tried again.
+    else if (!bad.some((r) => r.timedOut)) lib.recordFailed(name, before, describeFailures(bad));
+  }
+  return out;
 }
 
 // Added lines of production code (tests and files outside the zones do not count).
@@ -62,8 +118,17 @@ function productionAdded(config, files, counts) {
 }
 
 function describeFailures(results) {
-  return results.filter((r) => !r.ok).map((r) =>
-    `FAILED (${r.zone}${r.timedOut ? ', timed out' : ''}, ${r.seconds}s): ${r.command}\n${r.tail}`).join('\n\n');
+  return results.filter((r) => !r.ok).map((r) => {
+    if (r.cached) {
+      return `FAILED (${r.zone}, not run again): the files are exactly as they were when this failed at ${r.cached.at}, ` +
+        'so the result is the same. Fix the code. If the cause was outside the code (a locked file, a service that was ' +
+        `down), run \`node .claude/forge/check.js --zone ${r.zone} --fresh\`.\n\n${r.cached.detail}`;
+    }
+    const log = lib.toPosix(path.relative(lib.ROOT, lib.verifyLog(r.zone)));
+    return `FAILED (${r.zone}${r.timedOut ? ', timed out' : ''}, ${r.seconds}s): ${r.command}\n` +
+      ((r.highlights || []).length ? `What failed:\n${r.highlights.map((l) => '  ' + l).join('\n')}\n\nLast lines:\n` : '') +
+      `${r.tail}\n\nThe whole output is in ${log}: read it there. Running the check again shows nothing new.`;
+  }).join('\n\n');
 }
 
 // Text of the added lines per file, from a unified diff.
@@ -78,4 +143,4 @@ function addedTextFromPatch(patch) {
   return added;
 }
 
-module.exports = { approvedPlan, addedTextFromPatch, zonesTouched, verify, productionAdded, describeFailures };
+module.exports = { approvedPlan, addedTextFromPatch, zonesTouched, verify, verifyOnce, highlights, productionAdded, describeFailures };
