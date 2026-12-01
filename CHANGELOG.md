@@ -12,9 +12,10 @@ times only to see other parts of the same output.
   timeout is never remembered.
 - Agents are told to read the log instead of repeating the check, and the debugger to run the whole zone once
   after its last fix, not once per fix.
-- Setup reports, and does not change, what makes a project's backend tests slow: test classes that all share
-  one xUnit collection. (Tried and dropped: Karma's `"builderMode": "application"`. Measured on a project with
-  663 specs, it made neither the whole suite nor a single spec faster.)
+- Tried on a real project and dropped, so setup suggests neither: Karma's `"builderMode": "application"`
+  (663 specs: neither the whole suite nor a single spec got faster), and splitting the backend tests into
+  xUnit collections with a database each (535 tests, four collections: about 108 s down to about 92 s, with
+  SQL Server as the limit; not worth changing 74 test files).
 
 ## 0.7.0
 

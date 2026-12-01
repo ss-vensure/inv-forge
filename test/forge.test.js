@@ -416,15 +416,6 @@ test('a failure names what failed, keeps its whole output, and is not run again 
   assert.strictEqual(runs(), 4);
 });
 
-test('setup reports what makes a project\'s own tests slow, and changes nothing about it', () => {
-  const root = makeProject();
-  for (let i = 0; i < 20; i++) write(root, `api/tests/Demo.Domain.Tests/T${i}Tests.cs`, `[Collection(DatabaseCollection.Name)]\npublic class T${i}Tests {}\n`);
-  git(root, 'add', '-A');
-  git(root, 'commit', '-q', '-m', 'tests');
-  const r = install(root);
-  assert.match(r.out, /Slow backend tests: 20 test classes share one xUnit collection \(DatabaseCollection\.Name\)/);
-});
-
 test('stop: a session is not held to a zone another session is working in', () => {
   const root = makeProject();
   install(root, '--set', `zones.frontend.verify=${JSON.stringify([FAIL])}`);

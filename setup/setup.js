@@ -124,7 +124,6 @@ function detect() {
     hasBackend: false,
     solution: null,
     testProjects: [],
-    testCollections: {},
     usesEfCore: false,
     scripts,
     sourceFiles: 0,
@@ -143,11 +142,6 @@ function detect() {
         if (/Microsoft\.NET\.Test\.Sdk|xunit|NUnit|MSTest/i.test(text)) d.testProjects.push(rel);
       }
       if (file.endsWith('.cs') && !/Tests?[\\/]/.test(file)) d.sourceFiles++;
-      // Test classes that share one xUnit collection run one after another.
-      if (file.endsWith('.cs') && /Tests?[\\/]/.test(file)) {
-        const m = /\[Collection\(\s*([^)]+?)\s*\)\]/.exec(readText(file) || '');
-        if (m) d.testCollections[m[1]] = (d.testCollections[m[1]] || 0) + 1;
-      }
     });
   }
   walk(path.join(ROOT, 'src', 'app'), (file) => {
@@ -837,13 +831,6 @@ for (const s of languageServers(d)) {
   if (!s.found) lines.push(`  - No ${s.binary} on this machine, so Claude works on ${s.zone} code without a language server. To add it: \`${s.install}\`, then run setup again.`);
 }
 if (angularMcp.includes('NOT connected')) lines.push('  - The Angular MCP server is not connected (see above): Angular questions are answered from the skill alone.');
-// Where the waiting comes from. Reported, never changed: it touches how the project's own tests run.
-// (Karma's "builderMode": "application" was measured and is not suggested: it made no run faster.)
-const [bigCollection, bigCount] = Object.entries(d.testCollections).sort((a, b) => b[1] - a[1])[0] || [null, 0];
-if (bigCount >= 20) {
-  lines.push(`  - Slow backend tests: ${bigCount} test classes share one xUnit collection (${bigCollection}), so they run one after ` +
-    'another. Collections with a database each can run in parallel. That changes the test infrastructure: it needs its own plan.');
-}
 lines.push('  - Restart the Claude session: hooks and plugins load when a session starts.');
 lines.push('  - Confirm the verify commands above pass today and need no external service (database, VPN).');
 console.log(lines.join('\n') + '\n\nRESULT: ok');
