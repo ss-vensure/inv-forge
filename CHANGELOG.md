@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.1
+
+- One build of a zone at a time. A check that outlasts the tool's foreground limit is sent to the background;
+  the agent then ends its turn to wait, and the hook that ends the turn started the same build beside it.
+  Both fought for the same database and took longer than one (seen twice in one slice, about three minutes
+  each). A build in progress is now on record (`.state/running.json`, with its process): a second one waits
+  for it and takes its result when that was about the same state. A build whose process is gone is not
+  waited for, and the wait gives up after three times `verifyTimeoutSec`.
+
 ## 0.8.0
 
 A failure is read, not run again. Measured after 0.6.0: an agent ran a failing two-minute check three more

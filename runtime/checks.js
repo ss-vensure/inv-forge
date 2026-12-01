@@ -83,19 +83,31 @@ function verifyOnce(config, zoneNames, files, options) {
   const out = { results: [], reused: [] };
   for (const name of zoneNames) {
     const before = stamp(name);
-    if (reuse) {
+    const known = () => {
+      if (!reuse) return false;
       const at = lib.passedAt(name, before);
-      if (at) {
-        out.reused.push(`${name}: unchanged since its build and tests passed at ${at}; not run again (--fresh runs them)`);
-        continue;
-      }
-      const failed = lib.failedAt(name, before);
-      if (failed) {
-        out.results.push({ zone: name, ok: false, cached: failed });
-        continue;
-      }
+      if (at) out.reused.push(`${name}: unchanged since its build and tests passed at ${at}; not run again (--fresh runs them)`);
+      const failed = at ? null : lib.failedAt(name, before);
+      if (failed) out.results.push({ zone: name, ok: false, cached: failed });
+      return !!(at || failed);
+    };
+    if (known()) continue;
+    // One build of a zone at a time. A second one started meanwhile (a check sent to the background and
+    // the hook that ends the turn, two sessions) would fight the first for the same files and the same
+    // database, and both would take longer than one. It waits, then takes the first one's result when
+    // that was about this same state.
+    const waited = lib.waitForRun(name, (config.verifyTimeoutSec || 600) * 3);
+    if (waited) {
+      out.reused.push(`${name}: waited ${waited}s for a build of this zone that was already running`);
+      if (known()) continue;
     }
-    const results = verify(config, [name], ci);
+    lib.markRunning(name, before);
+    let results;
+    try {
+      results = verify(config, [name], ci);
+    } finally {
+      lib.clearRunning(name);
+    }
     out.results.push(...results);
     // Remembered only if the zone is still what was built: an edit during the run means it was not judged.
     if (stamp(name) !== before) continue;

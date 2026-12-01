@@ -416,6 +416,41 @@ test('a failure names what failed, keeps its whole output, and is not run again 
   assert.strictEqual(runs(), 4);
 });
 
+test('one build of a zone at a time: a second one waits for the first and takes its result', async () => {
+  const root = makeProject();
+  const marker = path.join(os.tmpdir(), `forge-slow-${process.pid}-${Date.now()}`).replace(/\\/g, '/');
+  const runs = () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').length : 0);
+  write(root, 'tools/slow.js', `require('fs').appendFileSync('${marker}', 'x');\n` +
+    'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4000);\n');
+  install(root, '--set', `zones.frontend.verify=${JSON.stringify(['node tools/slow.js'])}`);
+  write(root, 'src/app/people/people.component.ts', 'export class PeopleComponent { n = 1; }\n');
+  const running = path.join(root, '.claude', 'forge', '.state', 'running.json');
+
+  // A check that takes a while (as one sent to the background does)...
+  const first = cp.spawn('node', [path.join(root, '.claude', 'forge', 'check.js'), '--zone', 'frontend'], { stdio: 'ignore' });
+  const done = new Promise((resolve) => first.on('exit', resolve));
+  for (let i = 0; i < 100 && !(fs.existsSync(running) && /frontend/.test(fs.readFileSync(running, 'utf8'))); i++) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.match(fs.readFileSync(running, 'utf8'), /frontend/, 'the build in progress is on record');
+  // ...and the hook that ends the turn meanwhile: it waits, and does not build beside it.
+  const stopped = hook(root, 'stop-verify.js', {});
+  assert.strictEqual(stopped.code, 0, stopped.err);
+  assert.strictEqual(await done, 0);
+  assert.strictEqual(runs(), 1, 'built once, not twice');
+  assert.doesNotMatch(fs.readFileSync(running, 'utf8'), /frontend/, 'nothing left on record when it ends');
+
+  // A build on record whose process is gone is not waited for.
+  write(root, 'src/app/people/people.component.ts', 'export class PeopleComponent { n = 2; }\n');
+  fs.writeFileSync(running, JSON.stringify({ frontend: { stamp: 'x', pid: 99999999, at: new Date().toISOString() } }));
+  const started = Date.now();
+  const alone = check(root, '--zone', 'frontend');
+  assert.strictEqual(alone.code, 0, alone.out);
+  assert.doesNotMatch(alone.out, /waited/);
+  assert.ok(Date.now() - started < 12000, 'it ran at once');
+  assert.strictEqual(runs(), 2);
+});
+
 test('stop: a session is not held to a zone another session is working in', () => {
   const root = makeProject();
   install(root, '--set', `zones.frontend.verify=${JSON.stringify([FAIL])}`);

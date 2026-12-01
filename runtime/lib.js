@@ -295,6 +295,50 @@ function forgetFailed(name) {
   writeJson(FAILED_FILE, all);
 }
 
+// A build in progress, so a second one of the same zone waits for it instead of running beside it.
+// The entry names the process: one that is gone (killed, crashed) is not waited for.
+const RUNNING_FILE = path.join(STATE_DIR, 'running.json');
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === 'EPERM'; // it exists, and is someone else's
+  }
+}
+
+function runInProgress(name) {
+  const entry = (readJson(RUNNING_FILE, {}) || {})[name];
+  return entry && entry.pid !== process.pid && isAlive(entry.pid) ? entry : null;
+}
+
+function markRunning(name, stamp) {
+  const all = readJson(RUNNING_FILE, {}) || {};
+  all[name] = { stamp, pid: process.pid, at: new Date().toISOString() };
+  writeJson(RUNNING_FILE, all);
+}
+
+function clearRunning(name) {
+  const all = readJson(RUNNING_FILE, {}) || {};
+  if (!all[name] || all[name].pid !== process.pid) return;
+  delete all[name];
+  writeJson(RUNNING_FILE, all);
+}
+
+// Blocks while another process builds this zone. Returns the seconds waited (0: nothing was running).
+// Gives up after maxSeconds, so a build that hangs cannot hold everyone else for ever.
+function waitForRun(name, maxSeconds) {
+  const started = Date.now();
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  let waited = false;
+  while (runInProgress(name) && Date.now() - started < maxSeconds * 1000) {
+    waited = true;
+    Atomics.wait(pause, 0, 0, 1000);
+  }
+  return waited ? Math.max(1, Math.round((Date.now() - started) / 1000)) : 0;
+}
+
 // Where the whole output of a zone's last build and tests is kept, for reading instead of re-running.
 const verifyLog = (name) => path.join(STATE_DIR, `verify-${String(name).replace(/[^a-zA-Z0-9_-]/g, '_')}.log`);
 
@@ -449,7 +493,8 @@ module.exports = {
   toPosix, relPath, globToRegex, matchAny, zoneOf, skillsFor, isTest, isTddProtected,
   git, isGitRepo, changedFiles, addedLines, fingerprint, hasNewTest, TEST_DECLARATION,
   loadExceptions, isExpired, activeException,
-  zoneStamp, passedAt, recordPassed, failedAt, recordFailed, verifyLog, zonesHolding, noteEdit, agentStopped, busyReason,
+  zoneStamp, passedAt, recordPassed, failedAt, recordFailed, verifyLog,
+  runInProgress, markRunning, clearRunning, waitForRun, zonesHolding, noteEdit, agentStopped, busyReason,
   AGENTS, agentRequires, loadedSkills, recordSkills,
   loadState, saveState, countSuppressions, newSuppressions, run,
 };
