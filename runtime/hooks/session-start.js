@@ -32,7 +32,9 @@ out.push('3. Test first (superpowers:test-driven-development). Tests are the spe
   'name them as readable behaviour (given / when / then) and write one per acceptance criterion.');
 out.push(`4. Work in vertical slices of at most ${config.changeSize.maxLines} added lines of production code, cut that way in the plan, ` +
   'with a high-risk change (a migration, authorization) in a slice of its own. When a slice works, tell the user it is ready to ' +
-  'commit before starting the next. Review and fixes grow faster than the slice does: a large slice is the slow way.');
+  'commit before starting the next. Review and fixes grow faster than the slice does: a large slice is the slow way. ' +
+  'The slices of one feature go one after another; only truly independent work (another feature) goes in a session ' +
+  'of its own, in a worktree, where the same rules apply.');
 out.push('   Build and tests run once per state of the code. While you work, run only the tests of what you are changing. When a ' +
   'zone is complete, `node .claude/forge/check.js --zone <zone>` runs all of it once; the hook that ends the turn, check.js and ' +
   'every other session reuse a pass while the files are unchanged, so never repeat a full run by hand. Do not run the build or ' +

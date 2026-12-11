@@ -64,6 +64,8 @@ Go through these with them:
    available on their machine: if it is, it stays; if not, move it to that zone's `verifyCi` (run on demand
    with `check.js --ci`) and say so. Verification that blocks on something unrelated to the change gets
    switched off, which is worse than not having it.
+   Ask too whether the backend tests share a database or another service. If they do not, the backend need
+   not build one worktree at a time: `--set zones.backend.exclusive=false`. If they do, it stays.
 2. **Test-first zones.** Show the `tdd.protected` and `tdd.exempt` globs of each zone and check they match where
    behaviour really lives in this project.
    Do the same for `skillRules`: the paths decide which official skill (endpoints, tests, data access) is

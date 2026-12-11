@@ -96,8 +96,8 @@ it is migrated. The maintainer sets the modes; a Claude session cannot edit them
 | `architecture` | Structure rules: layers point inward, no data access in the Api layer, no query in a loop, records for data carriers, libraries used as shipped, no `any`, file size | after each edit, end of turn |
 | `deadCode` | No commented-out code or ownerless TODO in a change; unused-code tools (knip) when the project has them | end of turn, `check.js` |
 | `verify` | Build and tests of the zones the session wrote in pass | end of turn |
-| `review` | From medium risk up, the change was reviewed by agents that did not write it (`forge-review`) | end of turn |
-| `changeSize` | A slice stays under the line limit | end of turn (advisory) |
+| `review` | From medium risk up, the slice was reviewed by agents that did not write it (`forge-review`); a commit starts the next slice, which needs its own | end of turn |
+| `changeSize` | A slice stays under the line limit, counted in the worktree where it is built | end of turn (advisory) |
 | `audit` | No known-vulnerable packages | `check.js --audit` |
 
 `node .claude/forge/check.js` runs every check on the uncommitted work, and the build and tests of the zones it
@@ -121,6 +121,9 @@ Builds and test suites are where the time goes, so a result is never thrown away
 - **An agent is judged on its zone.** It runs the tests of what it is changing while it works and
   `check.js --zone <zone>` once at the end. That is also what lets the backend and the frontend of one slice
   be built at the same time.
+- **One at a time where it matters.** A zone marked `exclusive` (setup marks the backend: its tests usually
+  share a database) builds in one worktree of the project at a time; a second build waits. Other zones build
+  side by side in different folders. `--set zones.backend.exclusive=false` turns it off.
 
 What this does not do: it cannot know about a build you ran by hand, and it trusts file size and modification
 time, not content.
@@ -206,6 +209,20 @@ from editing `exceptions.json`. An exception lasts at most 90 days, never covers
 every use is reported to the user when the turn ends, listed at the start of each session, and printed in the
 review packet. When it expires the rule is simply back.
 
+### Worktrees
+
+Claude Code runs the hooks of the checkout a session started in, also while the session or one of its agents
+edits in another git worktree (`.claude/worktrees/...`, or `isolation: "worktree"`). Each hook finds where the
+edited file is and runs again with that worktree as its root, so work there is held to the same rules: zones,
+test-first, skills, structure, size, build. A worktree without inv-forge of its own (a local install, a branch
+from before it) is checked with this checkout's settings; if the check cannot run, the edit is blocked rather
+than let through. What a session has done (skills loaded, agents finished) is one record for all its
+worktrees; what passed and how big a slice is are counted per worktree.
+
+Use a worktree for work that is truly independent: another feature, in its own session and branch. The slices
+of one feature build on each other and go one after another; building the next while the last is reviewed was
+considered and left out, because review is the slow part and a change it asks for would be paid twice.
+
 ### Review: where human attention goes
 
 Every change is classified as high, medium or low risk, from where the file lives (migrations, auth, CI,
@@ -218,9 +235,12 @@ announced to the user when the turn ends.
   "apruebo" / "approved", or "sí" to that question) is the approval. A hook writes `Status: approved` and
   where it came from into the plan; the user never opens the file. Claude cannot write it: only the user's
   answer and the user's message reach that hook. Editing the line by hand still works.
-- **Independent review:** from medium risk up, the turn cannot end until `forge-review` has run: one agent per
-  lens (correctness, security, data, architecture, simplicity, tests), then an attempt to refute each finding,
-  so only confirmed problems reach the user.
+- **Independent review:** from medium risk up, the turn cannot end until `forge-review` has run on this slice:
+  one agent per lens (correctness, security, data, architecture, simplicity, tests), then an attempt to refute
+  each finding, so only confirmed problems reach the user. Writing the packet records the slice (its commit and
+  production files). Fixes to reviewed files stay covered; a new production file, a slice that grew by more than
+  half again, or the next slice after a commit needs a review of its own. The machine sees the packet and the
+  test reviewer; that the other lenses ran is the skill's to keep.
 - **The packet:** `check.js --packet` writes one page: the risk table, the tests the change adds (they are the
   specification), the result of every check, what the machine did not verify, exceptions in force, and a section
   the author must complete: decisions taken, what was not verified, where to look hardest.

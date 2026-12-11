@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.9.0
+
+Two holes closed, both there before any parallel work: a worktree escaped the rules, and a review covered a
+whole session instead of a slice.
+
+- **Work in a worktree is held to the same rules.** Hooks run from the checkout a session started in, also
+  while it or one of its agents edits in another worktree. Judged from there, an edit in a worktree matched no
+  zone and passed without the zone rules (test-first, skills, structure); only path-independent checks such
+  as suppressions still applied. Each hook now runs again where the edited file is. A worktree without
+  inv-forge of its own uses this checkout's settings, and a check that cannot run there blocks. Size, build
+  results and stops are counted per worktree, so two slices in two trees no longer add up.
+- **A review covers its own slice.** The stop asked for a review only while `forge-review` was not loaded in the
+  session, so after the first review no later slice needed one, and loading the skill counted as running it.
+  The review packet now records the slice; a commit starts the next one. Fixes to reviewed files stay covered; a
+  new production file or a slice that kept growing is asked for again. The test reviewer counts only when it
+  finished after this slice's review began. Projects already using inv-forge will see reviews that were being
+  skipped.
+- **One build of an exclusive zone across worktrees.** Zones marked `exclusive` (setup marks the backend) build
+  in one worktree at a time, so two test runs do not share a database. Other zones still build side by side.
+
+Considered and left out: building the next slice of a feature in a worktree while the last one is reviewed.
+Slices of one feature build on each other, review is the slow part, and a change it asks for would be paid
+twice. Independent work already runs as its own session in a worktree, now under the same rules.
+
+Not verified: a real Claude Code agent with `isolation: "worktree"` (the hooks were driven as Claude Code
+drives them, on real `git worktree` checkouts). Not covered: conflicts resolved by git in a rebase do not pass
+through the edit hook (the stop, `check.js` and the review still see the result), and two builds started in the
+same millisecond can both find the record empty.
+
 ## 0.8.1
 
 - One build of a zone at a time. A check that outlasts the tool's foreground limit is sent to the background;
