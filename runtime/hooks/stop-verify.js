@@ -100,7 +100,10 @@ if (agent) {
       'If one does not exist in this session, say so in your report instead of finishing without it.');
   }
   const key = `agentStopBlocks_${input.agent_type}`;
-  if (!failures.length) state.agentsDone = [...new Set((state.agentsDone || []).concat(input.agent_type))];
+  if (!failures.length) {
+    state.agentsDone = [...new Set((state.agentsDone || []).concat(input.agent_type))];
+    state.agentsDoneAt = Object.assign({}, state.agentsDoneAt, { [input.agent_type]: new Date().toISOString() });
+  }
   if (!failures.length || (state[key] || 0) >= config.maxStopBlocks) {
     state[key] = 0;
     lib.saveState(input.session_id, state);
@@ -127,16 +130,21 @@ if (high.length) {
 //    not write it before it is presented as done.
 const production = checks.productionAdded(config, files, lib.addedLines(files));
 const reviewFrom = (config.review && config.review.requiredFromRisk) || 'medium';
-if (production > 0 && risk.TIERS.indexOf(riskReport.tier) >= risk.TIERS.indexOf(reviewFrom) && !state.skills.includes('forge-review')) {
-  report('review', `This change is ${riskReport.tier.toUpperCase()} risk and has not been independently reviewed in this session.\n` +
-    'Load the "forge-review" skill and run it on the uncommitted changes, fix what it confirms, and include its result in your report.');
+const needsReview = production > 0 && risk.TIERS.indexOf(riskReport.tier) >= risk.TIERS.indexOf(reviewFrom);
+// Per slice, not per session: an earlier slice's review does not cover this one.
+const review = checks.reviewOf(config, files, lib.addedLines(files));
+if (needsReview && (!state.skills.includes('forge-review') || !review.ok)) {
+  report('review', `This change is ${riskReport.tier.toUpperCase()} risk and this slice has not been independently reviewed ` +
+    `(${state.skills.includes('forge-review') ? review.why : 'forge-review was not loaded'}).\n` +
+    'Load the "forge-review" skill and run it on the uncommitted changes (it starts with `check.js --packet`), fix what it ' +
+    'confirms, and include its result in your report.');
 }
 
 // 4b. Tests are what the human reads instead of the code, so a change to them is reviewed by the agent
 //     that carries the test-quality skills, not by whoever wrote them.
 const testsChanged = files.some((f) => { const z = lib.zoneOf(config, f.path); return z && lib.isTest(z, f.path); });
-if (production > 0 && testsChanged && risk.TIERS.indexOf(riskReport.tier) >= risk.TIERS.indexOf(reviewFrom) &&
-    !(state.agentsDone || []).includes('forge-test-reviewer')) {
+const testsReviewedAt = (state.agentsDoneAt || {})['forge-test-reviewer'];
+if (needsReview && testsChanged && !(review.ok && testsReviewedAt && testsReviewedAt >= review.at)) {
   report('review', 'The tests of this change were not reviewed. Launch the "forge-test-reviewer" agent on the uncommitted ' +
     'changes (it is the Tests lens of forge-review), fix what it confirms, and include its result in your report.');
 }

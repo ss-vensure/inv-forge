@@ -664,6 +664,7 @@ test('changed tests are reviewed by the test reviewer before the turn ends', () 
   write(root, 'src/app/people/people.service.ts', 'export class PeopleService { n = 1; }\n');
   write(root, 'src/app/people/people.service.spec.ts', 'it("counts", () => { expect(1).toBe(1); });\n');
   loadSkill(root, 'forge-review');
+  cp.spawnSync('node', [path.join(root, '.claude', 'forge', 'check.js'), '--packet'], { encoding: 'utf8' });
   const s = hook(root, 'stop-verify.js', {});
   assert.strictEqual(s.code, 2, s.err);
   assert.match(s.err, /tests of this change were not reviewed.*forge-test-reviewer/s);

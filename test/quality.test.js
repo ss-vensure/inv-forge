@@ -266,10 +266,38 @@ test('a medium-risk change cannot be presented until it has been independently r
   write(root, 'src/app/people/people.service.ts', 'export class PeopleService { n = 1; }\n');
   const s = stop(root);
   assert.strictEqual(s.code, 2);
-  assert.match(s.err, /is MEDIUM risk and has not been independently reviewed.*\nLoad the "forge-review" skill/);
+  assert.match(s.err, /is MEDIUM risk and this slice has not been independently reviewed \(forge-review was not loaded\).*\nLoad the "forge-review" skill/);
   loadSkill(root, 'forge-review');
+  assert.match(stop(root).err, /no review of this slice yet/, 'loading the skill is not running it');
+  check(root, '--packet');
   assert.strictEqual(stop(root).code, 0);
   assert.ok(fs.existsSync(path.join(root, '.claude', 'skills', 'forge-review', 'SKILL.md')));
+});
+
+test('a review covers its own slice: fixes stay covered, new work and the next slice do not', () => {
+  const root = makeProject();
+  install(root);
+  loadSkill(root, 'forge-review');
+  write(root, 'src/app/people/people.service.ts', 'export class PeopleService { n = 1; }\n');
+  check(root, '--packet');
+  assert.strictEqual(stop(root).code, 0);
+
+  write(root, 'src/app/people/people.service.ts', 'export class PeopleService { n = 2; }\n');
+  assert.strictEqual(stop(root).code, 0, 'a fix to a reviewed file');
+
+  write(root, 'src/app/people/people.store.ts', 'export class PeopleStore { n = 1; }\n');
+  assert.match(stop(root).err, /written after the review: src\/app\/people\/people\.store\.ts/);
+  write(root, 'src/app/people/people.store.ts', '');
+  fs.rmSync(path.join(root, 'src/app/people/people.store.ts'));
+
+  write(root, 'src/app/people/people.service.ts', 'export class PeopleService { n = 2; }\n' + 'export const x = 1;\n'.repeat(40));
+  assert.match(stop(root).err, /grew from \d+ to \d+ added lines after the review/);
+  write(root, 'src/app/people/people.service.ts', 'export class PeopleService { n = 2; }\n');
+
+  commit(root, 'slice 1');
+  write(root, 'src/app/people/people.api.service.ts', 'export class PeopleApiService { n = 1; }\n');
+  assert.match(stop(root).err, /this slice has not been independently reviewed \(no review of this slice yet\)/,
+    'the session reviewed before, but not this slice');
 });
 
 // ---- on-request checks and metrics ----------------------------------------

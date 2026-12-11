@@ -230,6 +230,7 @@ if (packetFile) {
   fs.mkdirSync(path.dirname(packetFile), { recursive: true });
   fs.writeFileSync(packetFile, packet.render({ config, base, files, counts, addedText, findings, risk: riskReport, notRun, exceptionsUsed }));
   console.log(`Review packet written to ${lib.toPosix(path.relative(lib.ROOT, packetFile))}`);
+  if (!base && !asked.length) checks.recordReviewed(config, files, counts); // the whole slice, as it stands
 }
 
 const result = {

@@ -155,4 +155,42 @@ function addedTextFromPatch(patch) {
   return added;
 }
 
-module.exports = { approvedPlan, addedTextFromPatch, zonesTouched, verify, verifyOnce, highlights, productionAdded, describeFailures };
+// ---- review of a slice ------------------------------------------------------
+// A slice is reviewed when forge-review ran on it: its first step writes the review packet, and that run is
+// recorded here with the commit the slice sits on and the production files it covered. A commit starts a new
+// slice, so the next one needs its own review. Fixes after the review stay covered (the same files, growing
+// by at most half again, or 30 lines); a new production file, or a slice that kept growing, is not.
+// The machine sees that the packet was written for this slice, and that the test reviewer finished after it;
+// it cannot see the other lenses run. That part stays the forge-review skill's.
+const REVIEWED_FILE = path.join(lib.STATE_DIR, 'reviewed.json');
+const head = () => (lib.git(['rev-parse', 'HEAD']) || 'no-commit').trim();
+
+function productionFiles(config, files) {
+  return files.filter((f) => { const z = lib.zoneOf(config, f.path); return z && !lib.isTest(z, f.path); }).map((f) => f.path);
+}
+
+function recordReviewed(config, files, counts) {
+  const before = lib.readJson(REVIEWED_FILE, null);
+  const now = head();
+  lib.writeJson(REVIEWED_FILE, {
+    head: now,
+    at: before && before.head === now ? before.at : new Date().toISOString(), // when this slice's review began
+    files: productionFiles(config, files),
+    production: productionAdded(config, files, counts),
+  });
+}
+
+// { ok, at, why }: whether the uncommitted work is the slice that was reviewed.
+function reviewOf(config, files, counts) {
+  const r = lib.readJson(REVIEWED_FILE, null);
+  if (!r || r.head !== head()) return { ok: false, why: 'no review of this slice yet' };
+  const added = productionFiles(config, files).filter((p) => !r.files.includes(p));
+  if (added.length) return { ok: false, why: `written after the review: ${added.slice(0, 5).join(', ')}` };
+  const now = productionAdded(config, files, counts);
+  if (now > r.production + Math.max(30, Math.ceil(r.production / 2))) {
+    return { ok: false, why: `it grew from ${r.production} to ${now} added lines after the review` };
+  }
+  return { ok: true, at: r.at };
+}
+
+module.exports = { recordReviewed, reviewOf, approvedPlan, addedTextFromPatch, zonesTouched, verify, verifyOnce, highlights, productionAdded, describeFailures };
