@@ -198,6 +198,8 @@ function defaultConfig(d, preset) {
       },
       verify,
       verifyCi: [],
+      // Backend tests usually share a database: one build of this zone at a time, across every worktree.
+      exclusive: true,
     };
   }
   if (d.hasFrontend) {

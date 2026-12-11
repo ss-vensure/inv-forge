@@ -366,22 +366,32 @@ function isAlive(pid) {
   }
 }
 
+// A zone marked `exclusive` (its tests share a database or another service) builds one at a time across
+// every worktree of the project, so its record is kept where all of them see it. Other zones only wait
+// for a build of the same tree: two builds in different folders do not get in each other's way.
+function runningFile(name) {
+  const zone = ((loadConfig() || {}).zones || {})[name];
+  return zone && zone.exclusive && OWN ? path.join(OWN.common, 'inv-forge', 'running.json') : RUNNING_FILE;
+}
+
 function runInProgress(name) {
-  const entry = (readJson(RUNNING_FILE, {}) || {})[name];
+  const entry = (readJson(runningFile(name), {}) || {})[name];
   return entry && entry.pid !== process.pid && isAlive(entry.pid) ? entry : null;
 }
 
 function markRunning(name, stamp) {
-  const all = readJson(RUNNING_FILE, {}) || {};
-  all[name] = { stamp, pid: process.pid, at: new Date().toISOString() };
-  writeJson(RUNNING_FILE, all);
+  const file = runningFile(name);
+  const all = readJson(file, {}) || {};
+  all[name] = { stamp, pid: process.pid, tree: toPosix(ROOT), at: new Date().toISOString() };
+  writeJson(file, all);
 }
 
 function clearRunning(name) {
-  const all = readJson(RUNNING_FILE, {}) || {};
+  const file = runningFile(name);
+  const all = readJson(file, {}) || {};
   if (!all[name] || all[name].pid !== process.pid) return;
   delete all[name];
-  writeJson(RUNNING_FILE, all);
+  writeJson(file, all);
 }
 
 // Blocks while another process builds this zone. Returns the seconds waited (0: nothing was running).

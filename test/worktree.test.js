@@ -7,6 +7,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const cp = require('child_process');
 const { FAIL, write, git, makeProject, install, hook, loadZone } = require('./helpers');
 
 const NEW_CODE = { old_string: 'export class PeopleComponent {}', new_string: 'export class PeopleComponent { total(a: number, b: number) { return a + b; } }' };
@@ -92,4 +93,28 @@ test('the main checkout does not count a nested worktree as its own changes', ()
   assert.match(git(root, 'status', '--porcelain', '-uall'), /\.claude\/worktrees\/w1\//);
   const r = hook(root, 'stop-verify.js', { cwd: root });
   assert.strictEqual(r.code, 0, r.err);
+});
+
+// Two builds of one zone started together from two worktrees: 'SESE' when one waited for the other.
+async function buildTogether(zone, ...installArgs) {
+  const marker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'forge-order-')), 'order.txt').replace(/\\/g, '/');
+  const slow = marker.replace(/order\.txt$/, 'slow.js');
+  fs.writeFileSync(slow, `const fs = require('fs'); fs.appendFileSync('${marker}', 'S');\n` +
+    `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2500); fs.appendFileSync('${marker}', 'E');\n`);
+  const { root, nested } = withWorktrees('--set', `zones.${zone}.verify=${JSON.stringify([`node "${slow}"`])}`, ...installArgs);
+  const file = zone === 'backend' ? 'api/src/Demo.Domain/Price.cs' : 'src/app/people/people.component.ts';
+  for (const tree of [root, nested]) write(tree, file, `// ${tree.length}\n` + fs.readFileSync(path.join(tree, file), 'utf8'));
+  const runs = [root, nested].map((tree) => new Promise((resolve) => {
+    cp.spawn('node', [path.join(tree, '.claude', 'forge', 'check.js'), '--zone', zone], { stdio: 'ignore' }).on('exit', resolve);
+  }));
+  await Promise.all(runs);
+  return fs.readFileSync(marker, 'utf8');
+}
+
+test('an exclusive zone builds in one worktree at a time', async () => {
+  assert.strictEqual(await buildTogether('backend'), 'SESE');
+});
+
+test('a zone that is not exclusive builds in several worktrees at once', async () => {
+  assert.strictEqual(await buildTogether('frontend'), 'SSEE');
 });
