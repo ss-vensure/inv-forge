@@ -9,6 +9,7 @@ const lib = require('../lib');
 const rules = require('../rules');
 
 const input = lib.readStdinJson();
+lib.routeToTree('post-edit.js', input, false);
 const config = lib.loadConfig();
 const rel = lib.relPath((input.tool_input || {}).file_path);
 if (!config || !rel) process.exit(0);

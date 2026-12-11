@@ -9,9 +9,60 @@ const crypto = require('crypto');
 
 // This file lives at <project>/.claude/forge/lib.js, so the project root is two levels up.
 // Resolving from __dirname (not cwd) keeps hooks correct when the shell has changed directory.
+// A hook that finds the work in another git worktree of the project runs again there (see routeToTree),
+// with FORGE_ROOT naming that worktree and FORGE_DIR / FORGE_STATE_DIR saying where its settings and its
+// own facts are kept.
 const ROOT = process.env.FORGE_ROOT || path.resolve(__dirname, '..', '..');
-const FORGE_DIR = path.join(ROOT, '.claude', 'forge');
-const STATE_DIR = path.join(FORGE_DIR, '.state');
+const FORGE_DIR = process.env.FORGE_DIR || path.join(ROOT, '.claude', 'forge');
+const STATE_DIR = process.env.FORGE_STATE_DIR || path.join(ROOT, '.claude', 'forge', '.state');
+
+// ---- git worktrees ---------------------------------------------------------
+// Read from the files git keeps, without starting git: every hook pays for this.
+
+// The checkout holding `start` (a file or folder, which need not exist yet): { top, gitDir, common }.
+function checkoutOf(start) {
+  let dir = path.resolve(String(start));
+  for (;;) {
+    const dotGit = path.join(dir, '.git');
+    let stat = null;
+    try { stat = fs.statSync(dotGit); } catch (_) { /* not here */ }
+    if (stat && stat.isDirectory()) return { top: dir, gitDir: dotGit, common: dotGit };
+    if (stat && stat.isFile()) {
+      const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dotGit, 'utf8'));
+      if (!m) return null;
+      const gitDir = path.resolve(dir, m[1].trim());
+      let common = path.resolve(gitDir, '..', '..');
+      try { common = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim()); } catch (_) { /* default */ }
+      return { top: dir, gitDir, common };
+    }
+    const up = path.dirname(dir);
+    if (up === dir) return null;
+    dir = up;
+  }
+}
+
+// Windows gives the same folder more than one name (a short 8.3 name and the long one).
+function realPath(p) {
+  try { return fs.realpathSync.native(p); } catch (_) { return path.resolve(p); }
+}
+const samePath = (a, b) => !!a && !!b && realPath(a).toLowerCase() === realPath(b).toLowerCase();
+const OWN = checkoutOf(ROOT);
+
+// The worktree of this same repository that holds `p`, or null (another repository, or none).
+function treeOf(p) {
+  if (!p || !OWN) return null;
+  const c = checkoutOf(p);
+  return c && samePath(c.common, OWN.common) ? c.top : null;
+}
+
+// What a conversation has done (skills loaded, agents finished, stops) is one record whichever worktree it
+// edits in, kept in the main checkout. Facts about code (what passed, who builds what) stay per worktree.
+const MAIN_ROOT = OWN && path.basename(OWN.common) === '.git' ? path.dirname(OWN.common) : ROOT;
+// A main checkout without inv-forge (it lives only on a branch) gets nothing new in its tree: the record goes
+// where git keeps its own files.
+const SESSION_DIR = fs.existsSync(path.join(MAIN_ROOT, '.claude', 'forge'))
+  ? path.join(MAIN_ROOT, '.claude', 'forge', '.state')
+  : (OWN ? path.join(OWN.common, 'inv-forge') : STATE_DIR);
 
 const MODES = ['off', 'warn', 'block'];
 
@@ -28,9 +79,12 @@ const SUPPRESSION_PATTERNS = [
   { name: 'style override (::ng-deep)', re: /::ng-deep/g },
 ];
 
+let stdinRaw = '';
+
 function readStdinJson() {
   try {
     const raw = fs.readFileSync(0, 'utf8');
+    stdinRaw = raw;
     return raw.trim() ? JSON.parse(raw) : {};
   } catch (_) {
     return {};
@@ -66,12 +120,16 @@ function toPosix(p) {
 }
 
 // Project-relative posix path, or null when the file is outside the project.
-function relPath(file) {
-  if (!file) return null;
+function absPath(file) {
   let abs = String(file);
   const msys = /^\/([a-zA-Z])\/(.*)$/.exec(abs); // /c/Users/... from Git Bash
   if (msys) abs = msys[1] + ':/' + msys[2];
-  abs = path.resolve(ROOT, abs);
+  return path.resolve(ROOT, abs);
+}
+
+function relPath(file) {
+  if (!file) return null;
+  const abs = absPath(file);
   let rel = path.relative(ROOT, abs);
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
   return toPosix(rel);
@@ -156,6 +214,7 @@ function changedFiles() {
     const file = toPosix(entries[i].slice(3));
     if (/[RC]/.test(status)) i++; // the next entry is the rename source
     if (status.includes('D')) continue;
+    if (file.endsWith('/')) continue; // a nested checkout (another worktree): its work is judged there
     files.push({ status, path: file });
   }
   return files;
@@ -229,8 +288,7 @@ function activeException(control, rel) {
 // ---- per-session state -----------------------------------------------------
 
 function stateFile(sessionId) {
-  const id = String(sessionId || 'no-session').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
-  return path.join(STATE_DIR, id + '.json');
+  return path.join(SESSION_DIR, safeId(sessionId) + '.json');
 }
 
 function loadState(sessionId) {
@@ -487,8 +545,87 @@ function run(command, timeoutSec) {
   };
 }
 
+// ---- running where the work is ---------------------------------------------
+// Claude Code runs the hooks of the checkout a session started in (CLAUDE_PROJECT_DIR), also while the
+// session or one of its agents edits in another worktree of the project (.claude/worktrees/...). Judged from
+// here, such an edit matched no zone and passed unchecked. So a hook whose work is in another worktree runs
+// again with that worktree as its root, and answers with what that run said. The worktree's own settings
+// are used when it has them; otherwise this checkout's (a local install, or a branch without inv-forge).
+
+const safeId = (id) => String(id || 'no-session').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+const treesFile = (sessionId) => path.join(SESSION_DIR, `trees-${safeId(sessionId)}.json`);
+
+// Which worktrees a session (key "main") and each of its agents have edited in.
+function rememberTree(input, tree) {
+  const all = readJson(treesFile(input.session_id), {}) || {};
+  const key = input.agent_id || 'main';
+  if ((all[key] || []).some((t) => samePath(t, tree))) return;
+  all[key] = (all[key] || []).concat(tree);
+  writeJson(treesFile(input.session_id), all);
+}
+
+function rememberedTrees(input, everyone) {
+  const all = readJson(treesFile(input.session_id), {}) || {};
+  const keys = everyone ? Object.keys(all) : [input.agent_id || 'main'];
+  return [].concat(...keys.map((k) => all[k] || [])).filter((t) => fs.existsSync(t));
+}
+
+function treesToJudge(input, hookName) {
+  const ti = input.tool_input || {};
+  if (ti.file_path) {
+    const tree = treeOf(path.dirname(absPath(ti.file_path)));
+    return tree ? [tree] : [];
+  }
+  const here = input.cwd ? treeOf(input.cwd) : null;
+  if (hookName !== 'stop-verify.js') return here ? [here] : [];
+  // An agent is held to the worktree it edited in; the session to its own and to every one its agents left.
+  const agentStop = input.hook_event_name === 'SubagentStop';
+  const remembered = rememberedTrees(input, !agentStop);
+  const list = agentStop && remembered.length ? remembered : [here, ...remembered];
+  return list.filter((t, i) => t && list.findIndex((o) => samePath(o, t)) === i);
+}
+
+function runIn(tree, hookName) {
+  const own = path.join(tree, '.claude', 'forge');
+  // Settings that do not parse would switch every check off there: this checkout's are used instead.
+  const hasOwn = readJson(path.join(own, 'config.json'), null) !== null;
+  const checkout = checkoutOf(tree);
+  const env = Object.assign({}, process.env, {
+    FORGE_ROUTED: '1',
+    FORGE_ROOT: tree,
+    FORGE_DIR: hasOwn ? own : FORGE_DIR,
+    FORGE_STATE_DIR: hasOwn ? path.join(own, '.state') : path.join(checkout.gitDir, 'inv-forge'),
+  });
+  return cp.spawnSync(process.execPath, [path.join(__dirname, 'hooks', hookName)],
+    { input: stdinRaw, env, cwd: tree, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+}
+
+// Returns when the work is in this checkout. Otherwise runs the hook where the work is and exits.
+// `blocking`: a run that crashed blocks instead of letting the action through unchecked.
+function routeToTree(hookName, input, blocking) {
+  if (process.env.FORGE_ROUTED) return;
+  const trees = treesToJudge(input, hookName);
+  if (!trees.length || (trees.length === 1 && samePath(trees[0], ROOT))) return;
+  if ((input.tool_input || {}).file_path) rememberTree(input, trees[0]);
+  const runs = trees.map((tree) => ({ tree, r: runIn(tree, hookName) }));
+  const blocked = runs.filter(({ r }) => r.status === 2);
+  const crashed = runs.filter(({ r }) => r.status !== 0 && r.status !== 2);
+  if (blocked.length || (blocking && crashed.length)) {
+    const parts = blocked.map(({ r }) => r.stderr.trim()).concat(crashed.map(({ tree, r }) =>
+      `inv-forge could not check the work in ${toPosix(tree)}, so it is not let through unchecked:\n` +
+      String(r.stderr || (r.error && r.error.message) || '').trim().split('\n').slice(-15).join('\n')));
+    process.stderr.write(parts.filter(Boolean).join('\n\n') + '\n');
+    process.exit(2);
+  }
+  const outs = runs.map(({ r }) => (r.stdout || '').trim()).filter(Boolean);
+  const messages = outs.map((o) => { try { return JSON.parse(o).systemMessage; } catch (_) { return undefined; } });
+  if (outs.length > 1 && messages.every(Boolean)) process.stdout.write(JSON.stringify({ systemMessage: messages.join('\n') }) + '\n');
+  else if (outs.length) process.stdout.write(outs.join('\n') + '\n');
+  process.exit(0);
+}
+
 module.exports = {
-  ROOT, FORGE_DIR, STATE_DIR, MODES, SUPPRESSION_PATTERNS,
+  ROOT, FORGE_DIR, STATE_DIR, SESSION_DIR, checkoutOf, treeOf, routeToTree, MODES, SUPPRESSION_PATTERNS,
   readStdinJson, readJson, writeJson, loadConfig, mode,
   toPosix, relPath, globToRegex, matchAny, zoneOf, skillsFor, isTest, isTddProtected,
   git, isGitRepo, changedFiles, addedLines, fingerprint, hasNewTest, TEST_DECLARATION,

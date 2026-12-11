@@ -10,6 +10,7 @@ const checks = require('../checks');
 const diffchecks = require('../diffchecks');
 
 const input = lib.readStdinJson();
+lib.routeToTree('pre-edit.js', input, true);
 const config = lib.loadConfig();
 const ti = input.tool_input || {};
 const rel = lib.relPath(ti.file_path);

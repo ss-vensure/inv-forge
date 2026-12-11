@@ -8,6 +8,7 @@ const lib = require('../lib');
 const approval = require('../approval');
 
 const input = lib.readStdinJson();
+lib.routeToTree('plan-approval.js', input, false);
 const config = lib.loadConfig();
 if (!config || lib.mode(config, 'plan') === 'off') process.exit(0);
 

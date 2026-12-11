@@ -19,6 +19,7 @@ const risk = require('../risk');
 const diffchecks = require('../diffchecks');
 
 const input = lib.readStdinJson();
+lib.routeToTree('stop-verify.js', input, true);
 const config = lib.loadConfig();
 if (!config || !lib.isGitRepo()) process.exit(0);
 
@@ -29,6 +30,9 @@ if (input.hook_event_name === 'SubagentStop' && !agent) {
 }
 
 const state = lib.loadState(input.session_id);
+// A session can be held in more than one worktree at once: its stops and what it was told are counted per tree.
+state.byTree = state.byTree || {};
+const tree = (state.byTree[lib.toPosix(lib.ROOT)] = state.byTree[lib.toPosix(lib.ROOT)] || {});
 const inZone = (name) => (f) => lib.matchAny(f.path, (config.zones[name] || {}).paths);
 const all = lib.changedFiles();
 // Work in progress that is someone else's is not judged here: a zone an agent is still building (it is
@@ -164,9 +168,9 @@ function finish(code, message) {
 }
 
 if (failures.length) {
-  state.stopBlocks = (state.stopBlocks || 0) + 1;
-  if (state.stopBlocks > config.maxStopBlocks) {
-    state.stopBlocks = 0;
+  tree.stopBlocks = (tree.stopBlocks || 0) + 1;
+  if (tree.stopBlocks > config.maxStopBlocks) {
+    tree.stopBlocks = 0;
     lib.saveState(input.session_id, state);
     process.stdout.write(JSON.stringify({
       systemMessage: `inv-forge: checks are STILL FAILING after ${config.maxStopBlocks} attempts. ` +
@@ -177,9 +181,9 @@ if (failures.length) {
   finish(2, 'inv-forge: this work is not finished. Fix the cause (do not silence it), then stop again.\n\n' + failures.join('\n\n'));
 }
 
-state.stopBlocks = 0;
-if (advisories.length && state.lastAdvised !== fp) {
-  state.lastAdvised = fp;
+tree.stopBlocks = 0;
+if (advisories.length && tree.lastAdvised !== fp) {
+  tree.lastAdvised = fp;
   state.warnings = [];
   state.exceptionsUsed = [];
   finish(2, 'inv-forge: before ending the turn, report the following to the user in plain words:\n\n' + advisories.join('\n\n'));

@@ -8,6 +8,7 @@ const lib = require('../lib');
 const approval = require('../approval');
 
 const input = lib.readStdinJson();
+lib.routeToTree('prompt-route.js', input, false);
 const config = lib.loadConfig();
 const prompt = String(input.prompt || '').trim();
 // Slash commands carry their own instructions; a subagent already has its job.

@@ -8,6 +8,7 @@
 const lib = require('../lib');
 
 const input = lib.readStdinJson();
+lib.routeToTree('pre-bash.js', input, true);
 const config = lib.loadConfig();
 const command = String((input.tool_input || {}).command || '');
 if (!config || lib.mode(config, 'protected') !== 'block' || !command) process.exit(0);
