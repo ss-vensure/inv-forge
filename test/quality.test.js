@@ -359,3 +359,34 @@ test('presets: a new project blocks on everything it can; an existing one starts
   assert.deepStrictEqual([b.tdd, b.plan, b.review, b.deadCode, b.changeSize], ['warn', 'warn', 'warn', 'warn', 'warn']);
   assert.deepStrictEqual([b.security, b.architecture, b.suppressions, b.verify], ['block', 'block', 'block', 'block']);
 });
+
+// ---- a turn let go with checks failing -------------------------------------
+
+test('when the loop limit lets a turn go with checks failing, Claude is told with the next message, once', () => {
+  const root = makeProject();
+  install(root, '--set', `zones.frontend.verify=${JSON.stringify(['node -e "console.log(\'boom: 3 tests failed\');process.exit(1)"'])}`);
+  write(root, 'src/app/people/people.component.ts', 'export class PeopleComponent { n = 1; }\n');
+  const max = configOf(root).maxStopBlocks;
+  for (let i = 0; i < max; i++) assert.strictEqual(stop(root).code, 2);
+  const let_go = stop(root);
+  assert.strictEqual(let_go.code, 0);
+  assert.match(let_go.out, /STILL FAILING/);
+
+  const next = says(root, 'what now?');
+  assert.match(next.out, /^inv-forge: before anything else - a previous stop was let go after \d+ attempts with checks still FAILING/);
+  assert.match(next.out, /- your turn \(/);
+  assert.match(next.out, /boom: 3 tests failed/);
+  assert.doesNotMatch(says(root, 'and now?').out, /let go after/, 'said once');
+});
+
+test('an agent let go with checks failing is reported to the session the same way', () => {
+  const root = makeProject();
+  install(root, '--set', `zones.frontend.verify=${JSON.stringify(['node -e "console.log(\'boom: 3 tests failed\');process.exit(1)"'])}`);
+  write(root, 'src/app/people/people.component.ts', 'export class PeopleComponent { n = 1; }\n');
+  const who = { agent_id: 'a1', agent_type: 'forge-frontend-dev', hook_event_name: 'SubagentStop' };
+  for (const s of ['forge-frontend', 'angular-developer']) hook(root, 'skill-log.js', Object.assign({ tool_name: 'Skill', tool_input: { skill: s } }, who));
+  let r;
+  for (let i = 0; i <= configOf(root).maxStopBlocks; i++) r = hook(root, 'stop-verify.js', who);
+  assert.strictEqual(r.code, 0, 'let go');
+  assert.match(says(root, 'status?').out, /- the forge-frontend-dev agent \(/);
+});

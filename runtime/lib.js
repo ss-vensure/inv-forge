@@ -291,6 +291,19 @@ function stateFile(sessionId) {
   return path.join(SESSION_DIR, safeId(sessionId) + '.json');
 }
 
+// A stop let go by the loop limit while checks were failing, for prompt-route to tell Claude next time.
+function noteReleased(state, who, failures) {
+  const summary = failures.join('\n').split('\n').filter((l) => l.trim()).slice(0, 8).join('\n');
+  state.released = (state.released || []).concat({ who, tree: toPosix(ROOT), at: new Date().toISOString(), summary }).slice(-5);
+}
+
+function takeReleased(sessionId) {
+  const state = loadState(sessionId);
+  const released = state.released || [];
+  if (released.length) { delete state.released; saveState(sessionId, state); }
+  return released;
+}
+
 function loadState(sessionId) {
   return Object.assign({ skills: [], warnings: [], exceptionsUsed: [], stopBlocks: 0 }, readJson(stateFile(sessionId), {}));
 }
@@ -700,5 +713,5 @@ module.exports = {
   zoneStamp, passedAt, recordPassed, failedAt, recordFailed, verifyLog,
   runInProgress, markRunning, clearRunning, waitForRun, zonesHolding, noteEdit, agentStopped, busyReason,
   AGENTS, agentRequires, loadedSkills, recordSkills,
-  loadState, saveState, countSuppressions, newSuppressions, run,
+  loadState, saveState, noteReleased, takeReleased, countSuppressions, newSuppressions, run,
 };

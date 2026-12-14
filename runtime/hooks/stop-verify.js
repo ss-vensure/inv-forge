@@ -109,6 +109,7 @@ if (agent) {
   if (!failures.length) lib.forgetTree(input, lib.ROOT);
   if (!failures.length || (state[key] || 0) >= config.maxStopBlocks) {
     state[key] = 0;
+    if (failures.length) lib.noteReleased(state, `the ${input.agent_type} agent`, failures);
     lib.saveState(input.session_id, state);
     if (input.agent_id) lib.agentStopped(input.agent_id);
     if (failures.length) process.stderr.write('inv-forge: this agent stopped with failing checks. Its work is NOT done.\n');
@@ -190,6 +191,7 @@ if (failures.length) {
   tree.stopBlocks = (tree.stopBlocks || 0) + 1;
   if (tree.stopBlocks > config.maxStopBlocks) {
     tree.stopBlocks = 0;
+    lib.noteReleased(state, 'your turn', failures);
     lib.saveState(input.session_id, state);
     process.stdout.write(JSON.stringify({
       systemMessage: `inv-forge: checks are STILL FAILING after ${config.maxStopBlocks} attempts. ` +

@@ -14,6 +14,16 @@ const prompt = String(input.prompt || '').trim();
 // Slash commands carry their own instructions; a subagent already has its job.
 if (!config || !prompt || prompt.startsWith('/') || input.agent_id) process.exit(0);
 
+// A turn the loop limit let go with checks failing: the message about it went to the user only. Claude
+// hears it here, with the next message, once.
+const released = lib.takeReleased(input.session_id);
+if (released.length) {
+  process.stdout.write('inv-forge: before anything else - a previous stop was let go after ' +
+    `${config.maxStopBlocks} attempts with checks still FAILING, so that work is NOT done:\n` +
+    released.map((r) => `- ${r.who} (${r.tree}, ${r.at}):\n${r.summary.split('\n').map((l) => '    ' + l).join('\n')}`).join('\n') +
+    '\nSay so to the user in your first lines, and fix it (or ask the user) before starting anything new.\n\n');
+}
+
 const agents = Object.entries(lib.AGENTS)
   .filter(([, a]) => !a.zone || (config.zones && config.zones[a.zone]))
   .map(([name]) => name);
