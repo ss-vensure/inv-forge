@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.9.2
+
+Verification that does not hang, and a model that knows when it was let go. Found with real agents in a test
+project, where the frontend tests took about seven minutes per run and every stop repeated them.
+
+- **The Edge relaunch.** Shells of the Claude desktop app start with the Windows variable `__COMPAT_LAYER`.
+  Edge, used by Karma where Chrome is not installed, then starts a second copy of itself and exits: Karma takes
+  it for a browser that could not start, waits about seven minutes, and leaves the copy running. Verify commands
+  now run without that variable. Measured with the same `npm test` in the test project:
+
+  | | Until `npm test` ends | "Cannot start" | Browsers left running |
+  |---|---|---|---|
+  | before (3 runs) | 433, 433, 429 s | 2-3 per run | +9 to +10 per run (28 after three) |
+  | after (2 runs) | 9, 11 s | 0 | 0 |
+
+  The tests themselves took under a second in every run. (The Workforce Insights session found the variable
+  first; its own `tools/run-tests.js` can stay or go.)
+- **Nothing left running.** Verify commands run through `runner.js`: cut at `verifyTimeoutSec` or after
+  `verifyStallSec` (new, 180) without output; the whole process tree is killed while its root is alive (on
+  Windows, killing the shell used to leave its children running); a run ends when the command exits even if a
+  leftover holds its output; after a cut, Karma browsers the run started are closed.
+- **An environment problem is not a code failure.** A command that was cut is reported as `ENVIRONMENT PROBLEM`:
+  the code was not judged, changing it will not help, tell the user and retry with `--fresh` once fixed. It is
+  remembered for that state of the code, so the next stop answers at once instead of waiting as long again
+  (before, a timeout was never remembered and every stop repeated it). It still does not count as a pass.
+- **Claude hears when a turn was let go.** When the loop limit lets a turn or an agent go with checks failing,
+  the next user message tells Claude first, once, that the work is not done.
+- **One build at a time, really.** Claiming a zone's build is atomic, a build that lost the claim looks for the
+  winner's result before building, and the zone is let go only once its result is recorded. Under load, two
+  builds started together both ran.
+
+Not verified: a full flow with a real agent in a worktree since these changes (B6 and C9 of the 0.9.0 test run).
+
 ## 0.9.1
 
 Two problems found by running 0.9.0 with real agents in a test project.

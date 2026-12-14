@@ -121,6 +121,14 @@ Builds and test suites are where the time goes, so a result is never thrown away
 - **An agent is judged on its zone.** It runs the tests of what it is changing while it works and
   `check.js --zone <zone>` once at the end. That is also what lets the backend and the frontend of one slice
   be built at the same time.
+- **Nothing hangs for long, nothing is left running.** A command is cut at `verifyTimeoutSec`, or after
+  `verifyStallSec` (180) seconds without output, and its whole process tree with it. A cut is reported as an
+  environment problem, not a code failure: the code was not judged, and changing it will not help. It is
+  remembered for that state of the code, so the next stop does not wait as long again; `--fresh` retries once
+  the cause is fixed. Commands run without the Windows variable `__COMPAT_LAYER`, which makes Edge relaunch
+  itself and Karma wait minutes for a browser it lost.
+- **A turn let go is not a turn done.** After `maxStopBlocks` failing stops the turn is let go, to avoid a loop;
+  the next user message tells Claude, once, that the work is not done.
 - **One at a time where it matters.** A zone marked `exclusive` (setup marks the backend: its tests usually
   share a database) builds in one worktree of the project at a time; a second build waits. Other zones build
   side by side in different folders. `--set zones.backend.exclusive=false` turns it off.
