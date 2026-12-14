@@ -379,16 +379,35 @@ function runInProgress(name) {
   return entry && entry.pid !== process.pid && isAlive(entry.pid) ? entry : null;
 }
 
+// Claims the zone, or returns false while another living process holds it. The claim is a folder, created
+// in one step by the file system, so two builds started together cannot both get it.
 function markRunning(name, stamp) {
   const file = runningFile(name);
+  const lock = `${file}.${String(name).replace(/[^a-zA-Z0-9_-]/g, '_')}.lock`;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  try {
+    fs.mkdirSync(lock);
+  } catch (_) {
+    const owner = Number((readJson(path.join(lock, 'owner.json'), {}) || {}).pid);
+    if (owner && owner !== process.pid && isAlive(owner)) return false;
+    // Just claimed, its owner not written yet: still held.
+    if (!owner) { try { if (Date.now() - fs.statSync(lock).mtimeMs < 10000) return false; } catch (_) { return false; } }
+    try { fs.rmSync(lock, { recursive: true, force: true }); fs.mkdirSync(lock); } catch (e) { return false; }
+  }
+  writeJson(path.join(lock, 'owner.json'), { pid: process.pid });
   const all = readJson(file, {}) || {};
   all[name] = { stamp, pid: process.pid, tree: toPosix(ROOT), at: new Date().toISOString() };
   writeJson(file, all);
+  return true;
 }
 
 function clearRunning(name) {
   const file = runningFile(name);
   const all = readJson(file, {}) || {};
+  const lock = `${file}.${String(name).replace(/[^a-zA-Z0-9_-]/g, '_')}.lock`;
+  if (Number((readJson(path.join(lock, 'owner.json'), {}) || {}).pid) === process.pid) {
+    try { fs.rmSync(lock, { recursive: true, force: true }); } catch (_) { /* gone */ }
+  }
   if (!all[name] || all[name].pid !== process.pid) return;
   delete all[name];
   writeJson(file, all);
@@ -526,29 +545,42 @@ function newSuppressions(before, after) {
 
 // Karma looks for Chrome. On a Windows machine that only has Edge (also Chromium), point it there,
 // otherwise `npm test` fails for a reason that has nothing to do with the code.
-function browserEnv() {
-  if (process.env.CHROME_BIN || process.platform !== 'win32') return {};
-  const roots = [process.env.LOCALAPPDATA, process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)']].filter(Boolean);
+// Some shells (the Claude desktop app's among them) start with the Windows variable __COMPAT_LAYER set.
+// Edge then starts a second copy of itself and exits: Karma takes it for a browser that could not start,
+// waits about seven minutes before it gives up, and leaves the copy running. Measured: 430 s and ten
+// leftover processes per run with it, 9 s and none without it.
+function browserEnv(env) {
+  const out = Object.assign({}, env);
+  for (const name of Object.keys(out)) if (name.toUpperCase() === '__COMPAT_LAYER') delete out[name];
+  if (out.CHROME_BIN || process.platform !== 'win32') return out;
+  const roots = [out.LOCALAPPDATA, out.PROGRAMFILES, out['PROGRAMFILES(X86)']].filter(Boolean);
   const find = (suffix) => roots.map((r) => path.join(r, suffix)).find((p) => fs.existsSync(p));
-  if (find('Google\\Chrome\\Application\\chrome.exe')) return {};
+  if (find('Google\\Chrome\\Application\\chrome.exe')) return out;
   const edge = find('Microsoft\\Edge\\Application\\msedge.exe');
-  return edge ? { CHROME_BIN: edge } : {};
+  if (edge) out.CHROME_BIN = edge;
+  return out;
 }
 
-function run(command, timeoutSec) {
+// Runs a verify command through runner.js, which cuts it at timeoutSec, or after stallSec without output,
+// and never leaves a process of it running. `stalled` and `timedOut` say why it was cut.
+function run(command, timeoutSec, stallSec) {
   const started = Date.now();
-  const r = cp.spawnSync(command, {
-    cwd: ROOT, shell: true, encoding: 'utf8', timeout: (timeoutSec || 600) * 1000, maxBuffer: 64 * 1024 * 1024,
-    env: Object.assign({}, process.env, browserEnv()),
+  const limit = (timeoutSec || 600) + 60; // the runner cuts first; this only guards against the runner itself
+  const r = cp.spawnSync(process.execPath, [path.join(__dirname, 'runner.js')], {
+    input: JSON.stringify({ command, cwd: ROOT, timeoutSec: timeoutSec || 600, stallSec: stallSec || 0 }),
+    encoding: 'utf8', timeout: limit * 1000, maxBuffer: 128 * 1024 * 1024, env: browserEnv(process.env), windowsHide: true,
   });
+  let res = null;
+  try { res = JSON.parse(r.stdout); } catch (_) { /* the runner itself failed */ }
+  if (!res) res = { status: null, output: String(r.stderr || (r.error && r.error.message) || ''), timedOut: true, stalled: false };
   // Terminal colour codes are noise once the output is quoted in a message or a file.
   const colour = new RegExp(String.fromCharCode(27) + '\\[[0-9;]*[A-Za-z]', 'g');
-  const output = ((r.stdout || '') + (r.stderr || '')).replace(colour, '').trim();
-  const timedOut = !!(r.error && r.error.code === 'ETIMEDOUT');
+  const output = String(res.output || '').replace(colour, '').trim();
   return {
     command,
-    ok: r.status === 0 && !r.error,
-    timedOut,
+    ok: res.status === 0,
+    timedOut: !!res.timedOut,
+    stalled: !!res.stalled,
     seconds: Math.round((Date.now() - started) / 1000),
     output,
     tail: output.split(/\r?\n/).slice(-40).join('\n'),

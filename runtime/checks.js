@@ -45,10 +45,10 @@ function verify(config, zoneNames, ci) {
     const zone = config.zones[name] || {};
     const log = [];
     for (const command of (zone.verify || []).concat(ci ? zone.verifyCi || [] : [])) {
-      const r = lib.run(command, config.verifyTimeoutSec);
+      const r = lib.run(command, config.verifyTimeoutSec, config.verifyStallSec);
       const output = r.output;
       delete r.output;
-      log.push(`$ ${command}\n(${r.ok ? 'passed' : r.timedOut ? 'TIMED OUT' : 'FAILED'}, ${r.seconds}s)\n\n${output}\n`);
+      log.push(`$ ${command}\n(${r.ok ? 'passed' : r.timedOut ? 'TIMED OUT' : r.stalled ? 'STALLED (no output)' : 'FAILED'}, ${r.seconds}s)\n\n${output}\n`);
       results.push(Object.assign({ zone: name }, r, { highlights: r.ok ? [] : highlights(output) }));
       if (!r.ok) break;
     }
@@ -96,12 +96,20 @@ function verifyOnce(config, zoneNames, files, options) {
     // the hook that ends the turn, two sessions) would fight the first for the same files and the same
     // database, and both would take longer than one. It waits, then takes the first one's result when
     // that was about this same state.
-    const waited = lib.waitForRun(name, (config.verifyTimeoutSec || 600) * 3);
-    if (waited) {
-      out.reused.push(`${name}: waited ${waited}s for a build of this zone that was already running`);
-      if (known()) continue;
+    // Claiming the zone is atomic, so two builds started in the same instant cannot both find it free.
+    const maxWait = (config.verifyTimeoutSec || 600) * 3;
+    const deadline = Date.now() + maxWait * 1000;
+    let waited = 0;
+    let reusedResult = false;
+    for (;;) {
+      const w = lib.waitForRun(name, Math.max(1, Math.round((deadline - Date.now()) / 1000)));
+      waited += w;
+      if (w && known()) { reusedResult = true; break; }
+      if (lib.markRunning(name, before) || Date.now() >= deadline) break;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
     }
-    lib.markRunning(name, before);
+    if (waited) out.reused.push(`${name}: waited ${waited}s for a build of this zone that was already running`);
+    if (reusedResult) continue;
     let results;
     try {
       results = verify(config, [name], ci);
@@ -114,7 +122,7 @@ function verifyOnce(config, zoneNames, files, options) {
     const bad = results.filter((r) => !r.ok);
     if (!bad.length) lib.recordPassed(name, before);
     // A timeout says nothing about the code, so it is always tried again.
-    else if (!bad.some((r) => r.timedOut)) lib.recordFailed(name, before, describeFailures(bad));
+    else if (!bad.some((r) => r.timedOut || r.stalled)) lib.recordFailed(name, before, describeFailures(bad));
   }
   return out;
 }

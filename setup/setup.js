@@ -267,6 +267,7 @@ function defaultConfig(d, preset) {
     skillRules: defaultSkillRules(d, zones),
     method: { beforeDone: ['verification-before-completion'] },
     verifyTimeoutSec: 600,
+    verifyStallSec: 180, // no output for this long: the command is cut instead of waiting for the timeout
     maxStopBlocks: 3,
   };
 }

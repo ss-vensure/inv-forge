@@ -73,7 +73,7 @@ const describe = (hits) => hits.map((h) => `${h.file}: ${h.what}`).join('\n');
 function runCommands(config, entries) {
   return (entries || []).map((entry) => {
     const command = typeof entry === 'string' ? entry : entry.command;
-    const r = lib.run(command, config.verifyTimeoutSec);
+    const r = lib.run(command, config.verifyTimeoutSec, config.verifyStallSec);
     if (r.ok && entry.failOn && new RegExp(entry.failOn, 'i').test(r.tail)) r.ok = false;
     return r;
   });
