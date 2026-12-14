@@ -337,12 +337,14 @@ const FAILED_FILE = path.join(STATE_DIR, 'failed.json');
 
 function failedAt(name, stamp) {
   const entry = (readJson(FAILED_FILE, {}) || {})[name];
-  return entry && entry.stamp === stamp ? { at: entry.at, detail: entry.detail } : null;
+  return entry && entry.stamp === stamp ? { at: entry.at, detail: entry.detail, environment: !!entry.environment } : null;
 }
 
-function recordFailed(name, stamp, detail) {
+// `environment`: the command was cut (timeout, no output), so the code was not judged. Remembered all the
+// same: running it again on the same code only waits as long again, at every stop.
+function recordFailed(name, stamp, detail, environment) {
   const all = readJson(FAILED_FILE, {}) || {};
-  all[name] = { stamp, at: new Date().toISOString(), detail: String(detail || '') };
+  all[name] = { stamp, at: new Date().toISOString(), detail: String(detail || ''), environment: !!environment };
   writeJson(FAILED_FILE, all);
 }
 

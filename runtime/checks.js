@@ -101,28 +101,29 @@ function verifyOnce(config, zoneNames, files, options) {
     const deadline = Date.now() + maxWait * 1000;
     let waited = 0;
     let reusedResult = false;
+    let contended = false; // someone else held the zone: what they built may be this very state
     for (;;) {
       const w = lib.waitForRun(name, Math.max(1, Math.round((deadline - Date.now()) / 1000)));
       waited += w;
-      if (w && known()) { reusedResult = true; break; }
+      if ((w || contended) && known()) { reusedResult = true; break; }
       if (lib.markRunning(name, before) || Date.now() >= deadline) break;
+      contended = true;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
     }
     if (waited) out.reused.push(`${name}: waited ${waited}s for a build of this zone that was already running`);
     if (reusedResult) continue;
-    let results;
+    // The zone is let go only after its result is on record, so a build waiting for it finds the result.
     try {
-      results = verify(config, [name], ci);
+      const results = verify(config, [name], ci);
+      out.results.push(...results);
+      // Remembered only if the zone is still what was built: an edit during the run means it was not judged.
+      if (stamp(name) !== before) continue;
+      const bad = results.filter((r) => !r.ok);
+      if (!bad.length) lib.recordPassed(name, before);
+      else lib.recordFailed(name, before, describeFailures(bad), bad.some((r) => r.timedOut || r.stalled));
     } finally {
       lib.clearRunning(name);
     }
-    out.results.push(...results);
-    // Remembered only if the zone is still what was built: an edit during the run means it was not judged.
-    if (stamp(name) !== before) continue;
-    const bad = results.filter((r) => !r.ok);
-    if (!bad.length) lib.recordPassed(name, before);
-    // A timeout says nothing about the code, so it is always tried again.
-    else if (!bad.some((r) => r.timedOut || r.stalled)) lib.recordFailed(name, before, describeFailures(bad));
   }
   return out;
 }
@@ -139,13 +140,25 @@ function productionAdded(config, files, counts) {
 
 function describeFailures(results) {
   return results.filter((r) => !r.ok).map((r) => {
+    const retry = `node .claude/forge/check.js --zone ${r.zone} --fresh`;
+    if (r.cached && r.cached.environment) {
+      return `ENVIRONMENT PROBLEM (${r.zone}, not run again): on these same files the command could not finish at ` +
+        `${r.cached.at}, so running it now would only wait as long again. It is not a failure of the code: do not ` +
+        `change the code to fix it. Tell the user, and once the cause is fixed run \`${retry}\`.\n\n${r.cached.detail}`;
+    }
+    if (r.timedOut || r.stalled) {
+      const why = r.stalled ? 'it wrote nothing for too long and was stopped' : `it ran past the time limit (${r.seconds}s) and was stopped`;
+      return `ENVIRONMENT PROBLEM (${r.zone}, ${r.seconds}s): ${r.command}: ${why}. The code was not judged, and changing ` +
+        'it will not fix this. Usual causes: a test browser or service that does not start, a process left over from an ' +
+        `earlier run, a machine under load. Tell the user; once the cause is fixed run \`${retry}\`.\n\nLast lines:\n${r.tail}`;
+    }
     if (r.cached) {
       return `FAILED (${r.zone}, not run again): the files are exactly as they were when this failed at ${r.cached.at}, ` +
         'so the result is the same. Fix the code. If the cause was outside the code (a locked file, a service that was ' +
         `down), run \`node .claude/forge/check.js --zone ${r.zone} --fresh\`.\n\n${r.cached.detail}`;
     }
     const log = lib.toPosix(path.relative(lib.ROOT, lib.verifyLog(r.zone)));
-    return `FAILED (${r.zone}${r.timedOut ? ', timed out' : ''}, ${r.seconds}s): ${r.command}\n` +
+    return `FAILED (${r.zone}, ${r.seconds}s): ${r.command}\n` +
       ((r.highlights || []).length ? `What failed:\n${r.highlights.map((l) => '  ' + l).join('\n')}\n\nLast lines:\n` : '') +
       `${r.tail}\n\nThe whole output is in ${log}: read it there. Running the check again shows nothing new.`;
   }).join('\n\n');

@@ -62,3 +62,33 @@ test('the Windows __COMPAT_LAYER variable does not reach the command (it makes E
     delete process.env.__COMPAT_LAYER;
   }
 });
+
+// ---- environment problems at the end of a turn --------------------------------
+
+const cp = require('child_process');
+const { write, makeProject, install, hook } = require('./helpers');
+
+test('a command that cannot finish is an environment problem, said once per state of the code', () => {
+  const marker = tmp() + '/runs.txt';
+  const silent = `node -e "require('fs').appendFileSync('${marker}','x');setTimeout(()=>{},60000)"`;
+  const root = makeProject();
+  install(root, '--set', `zones.frontend.verify=${JSON.stringify([silent])}`, '--set', 'verifyStallSec=2');
+  write(root, 'src/app/people/people.component.ts', 'export class PeopleComponent { n = 1; }\n');
+  const runs = () => fs.readFileSync(marker, 'utf8').length;
+
+  const first = hook(root, 'stop-verify.js', {});
+  assert.strictEqual(first.code, 2, 'not a pass');
+  assert.match(first.err, /ENVIRONMENT PROBLEM \(frontend, \d+s\)[^\n]*wrote nothing for too long/);
+  assert.match(first.err, /changing it will not fix this/);
+  assert.doesNotMatch(first.err, /^FAILED/m);
+
+  const started = Date.now();
+  const second = hook(root, 'stop-verify.js', {});
+  assert.strictEqual(second.code, 2);
+  assert.match(second.err, /ENVIRONMENT PROBLEM \(frontend, not run again\)/);
+  assert.ok(Date.now() - started < 5000, 'answered at once');
+  assert.strictEqual(runs(), 1, 'not run again on the same code');
+
+  cp.spawnSync('node', [path.join(root, '.claude', 'forge', 'check.js'), '--zone', 'frontend', '--fresh'], { encoding: 'utf8' });
+  assert.strictEqual(runs(), 2, '--fresh tries again');
+});
