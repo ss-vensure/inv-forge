@@ -1,0 +1,2 @@
+# The repository stores LF; checkouts keep it, whatever core.autocrlf says (setup copies these files into projects).
+* text=auto eol=lf

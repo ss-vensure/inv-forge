@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.9.1
+
+Two problems found by running 0.9.0 with real agents in a test project.
+
+- **An abandoned agent worktree no longer slows every stop.** 0.9.0 held the session to every worktree its
+  agents had edited in. An agent that was killed while its tests hung left its worktree with uncommitted work,
+  and from then on each stop of the session rebuilt it until the build timed out (11 and 22 minutes). The
+  session is now held only to the worktrees it edited in itself. An agent that finishes with its checks passing
+  is forgotten; work an agent left unchecked is reported to the session once ("never checked", with the
+  worktree), not rebuilt.
+- **The test reviewer counts while the tests fail.** It is read-only, yet its stop was held to the build and
+  tests of every zone. While they failed, for any reason, its review never counted and the session could not
+  finish. A read-only agent is now held to its skills only.
+- `.gitattributes` keeps LF on checkout: with `core.autocrlf` on, a checkout wrote CRLF and setup copied it
+  into projects.
+
+Also found, not changed: a skill loaded at the same moment as other hooks wrote the session record was once
+not recorded; when the loop limit releases a turn, the "still failing" message reaches the user but not the
+model; the shell guard refuses some read-only commands on `.claude/forge` (a `cat` inside a longer command,
+`check.js` with its output redirected); the suppressions rule also reads Markdown.
+
 ## 0.9.0
 
 Two holes closed, both there before any parallel work: a worktree escaped the rules, and a review covered a

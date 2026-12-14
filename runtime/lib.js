@@ -574,10 +574,32 @@ function rememberTree(input, tree) {
   writeJson(treesFile(input.session_id), all);
 }
 
-function rememberedTrees(input, everyone) {
+function rememberedTrees(input) {
   const all = readJson(treesFile(input.session_id), {}) || {};
-  const keys = everyone ? Object.keys(all) : [input.agent_id || 'main'];
-  return [].concat(...keys.map((k) => all[k] || [])).filter((t) => fs.existsSync(t));
+  return (all[input.agent_id || 'main'] || []).filter((t) => fs.existsSync(t));
+}
+
+// An agent that finished with its checks passing answers for its worktree: nobody needs to watch it.
+function forgetTree(input, tree) {
+  const all = readJson(treesFile(input.session_id), {}) || {};
+  const key = input.agent_id || 'main';
+  if (!(all[key] || []).some((t) => samePath(t, tree))) return;
+  all[key] = all[key].filter((t) => !samePath(t, tree));
+  writeJson(treesFile(input.session_id), all);
+}
+
+// Worktrees this session's agents left with uncommitted work and no passing stop: an agent that was
+// killed, or released by the loop limit. The session is told, not held: their work is not in this tree,
+// and re-running a stalled build at every stop only made every stop as slow as the stall.
+function leftoverAgentTrees(input) {
+  const all = readJson(treesFile(input.session_id), {}) || {};
+  const trees = [].concat(...Object.keys(all).filter((k) => k !== 'main').map((k) => all[k] || []));
+  return trees.filter((t, i) => trees.findIndex((o) => samePath(o, t)) === i && fs.existsSync(t)).filter((t) => {
+    try {
+      const out = cp.execFileSync('git', ['status', '--porcelain', '-uall'], { cwd: t, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      return out.split('\n').some((l) => l.trim() && !l.endsWith('/'));
+    } catch (_) { return false; }
+  });
 }
 
 function treesToJudge(input, hookName) {
@@ -588,9 +610,10 @@ function treesToJudge(input, hookName) {
   }
   const here = input.cwd ? treeOf(input.cwd) : null;
   if (hookName !== 'stop-verify.js') return here ? [here] : [];
-  // An agent is held to the worktree it edited in; the session to its own and to every one its agents left.
+  // An agent is held to the worktree it edited in, the session to the ones it edited in itself. What an
+  // agent left unfinished elsewhere is reported to the session (leftoverAgentTrees), not rebuilt by it.
   const agentStop = input.hook_event_name === 'SubagentStop';
-  const remembered = rememberedTrees(input, !agentStop);
+  const remembered = rememberedTrees(input);
   const list = agentStop && remembered.length ? remembered : [here, ...remembered];
   return list.filter((t, i) => t && list.findIndex((o) => samePath(o, t)) === i);
 }
@@ -635,7 +658,7 @@ function routeToTree(hookName, input, blocking) {
 }
 
 module.exports = {
-  ROOT, FORGE_DIR, STATE_DIR, SESSION_DIR, checkoutOf, treeOf, routeToTree, MODES, SUPPRESSION_PATTERNS,
+  ROOT, FORGE_DIR, STATE_DIR, SESSION_DIR, checkoutOf, treeOf, samePath, routeToTree, forgetTree, leftoverAgentTrees, MODES, SUPPRESSION_PATTERNS,
   readStdinJson, readJson, writeJson, loadConfig, mode,
   toPosix, relPath, globToRegex, matchAny, zoneOf, skillsFor, isTest, isTddProtected,
   git, isGitRepo, changedFiles, addedLines, fingerprint, hasNewTest, TEST_DECLARATION,

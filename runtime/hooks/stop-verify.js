@@ -44,7 +44,9 @@ for (const name of Object.keys(config.zones || {})) {
   const why = all.some(inZone(name)) ? lib.busyReason(config, input, state, name) : null;
   if (why) busy[name] = why;
 }
-const scoped = agent && agent.zone ? all.filter(inZone(agent.zone)) : all;
+// A read-only agent (the test reviewer) changed nothing: it is held to its skills, not to the build of
+// work it only read. Holding it there meant that while tests failed for any reason its review never counted.
+const scoped = agent && agent.readOnly ? [] : agent && agent.zone ? all.filter(inZone(agent.zone)) : all;
 const files = scoped.filter((f) => !Object.keys(busy).some((name) => inZone(name)(f)));
 const fp = lib.fingerprint(all);
 const zones = checks.zonesTouched(config, files);
@@ -104,6 +106,7 @@ if (agent) {
     state.agentsDone = [...new Set((state.agentsDone || []).concat(input.agent_type))];
     state.agentsDoneAt = Object.assign({}, state.agentsDoneAt, { [input.agent_type]: new Date().toISOString() });
   }
+  if (!failures.length) lib.forgetTree(input, lib.ROOT);
   if (!failures.length || (state[key] || 0) >= config.maxStopBlocks) {
     state[key] = 0;
     lib.saveState(input.session_id, state);
@@ -162,6 +165,14 @@ if (lib.mode(config, 'changeSize') !== 'off' && production > config.changeSize.m
     `${config.changeSize.maxLines}. Tell the user it is time to review and commit this slice before continuing.`);
 }
 
+// Said once from the tree the session is working in, not once per tree it is judged in.
+const leftovers = agent || (input.cwd && !lib.samePath(lib.treeOf(input.cwd) || lib.ROOT, lib.ROOT)) ? [] : lib.leftoverAgentTrees(input);
+if (leftovers.length) {
+  advisories.push('Work an agent left in another worktree was never checked (the agent did not finish with its checks ' +
+    'passing). It is not judged here and is not in this tree. Tell the user, and finish it there or discard the worktree:\n' +
+    leftovers.map((t) => `- ${lib.toPosix(t)}`).join('\n'));
+}
+
 if (state.warnings.length) {
   advisories.push('Rules broken during this turn (in warn mode, so not blocked):\n- ' + state.warnings.join('\n- '));
 }
@@ -190,8 +201,9 @@ if (failures.length) {
 }
 
 tree.stopBlocks = 0;
-if (advisories.length && tree.lastAdvised !== fp) {
-  tree.lastAdvised = fp;
+const advisedFp = fp + (leftovers.length ? '|' + leftovers.join('|') : '');
+if (advisories.length && tree.lastAdvised !== advisedFp) {
+  tree.lastAdvised = advisedFp;
   state.warnings = [];
   state.exceptionsUsed = [];
   finish(2, 'inv-forge: before ending the turn, report the following to the user in plain words:\n\n' + advisories.join('\n\n'));

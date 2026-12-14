@@ -82,9 +82,35 @@ test('an agent that edited in a worktree is judged there when it stops, and the 
   const agentStop = hook(root, 'stop-verify.js', Object.assign({ hook_event_name: 'SubagentStop', cwd: root }, who));
   assert.strictEqual(agentStop.code, 2, agentStop.err);
   assert.match(agentStop.err, /boom/);
+  // The agent dies there. The session is told once, and is not held to rebuild that tree at every stop.
   const sessionStop = hook(root, 'stop-verify.js', { cwd: root });
-  assert.strictEqual(sessionStop.code, 2, 'the session is held to what its agent left');
-  assert.match(sessionStop.err, /boom/);
+  assert.strictEqual(sessionStop.code, 2, sessionStop.err);
+  assert.match(sessionStop.err, /was never checked[\s\S]*worktrees\/w1/);
+  assert.doesNotMatch(sessionStop.err, /boom/, 'the stalled build is not run again from here');
+  assert.strictEqual(hook(root, 'stop-verify.js', { cwd: root }).code, 0, 'said once, not at every stop');
+});
+
+test('an agent that finished with its checks passing leaves nothing for the session to watch', () => {
+  const { root, nested } = withWorktrees();
+  const who = { agent_id: 'a2', agent_type: 'forge-frontend-dev' };
+  write(nested, 'src/app/people/people.component.ts', 'export class PeopleComponent { n = 1; }\n');
+  editAt(root, nested, 'src/app/people/people.component.ts', { old_string: 'x', new_string: 'y' }, who);
+  hook(root, 'stop-verify.js', Object.assign({ hook_event_name: 'SubagentStop', cwd: root }, who));
+  const sessionStop = hook(root, 'stop-verify.js', { cwd: root });
+  assert.doesNotMatch(sessionStop.err, /never checked/, sessionStop.err);
+});
+
+test('the test reviewer counts even while the tests fail: it only read them', () => {
+  const root = makeProject();
+  install(root, '--set', `zones.frontend.verify=${JSON.stringify([FAIL])}`);
+  write(root, 'src/app/people/people.service.spec.ts', 'it("counts", () => { expect(1).toBe(1); });\n');
+  const rev = { agent_id: 't1', agent_type: 'forge-test-reviewer', hook_event_name: 'SubagentStop' };
+  for (const skill of ['dotnet-test:assertion-quality', 'dotnet-test:test-anti-patterns']) {
+    hook(root, 'skill-log.js', Object.assign({ tool_name: 'Skill', tool_input: { skill } }, rev));
+  }
+  const r = hook(root, 'stop-verify.js', rev);
+  assert.strictEqual(r.code, 0, r.err);
+  assert.doesNotMatch(r.err, /boom|NOT done/);
 });
 
 test('the main checkout does not count a nested worktree as its own changes', () => {
